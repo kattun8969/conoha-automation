@@ -4,6 +4,8 @@
 
 ## 初回のトランクルーム入稿
 
+ConoHa上へ移した `first-live-trunkroom.sh` に、レビュー済みの完全SHA・GA4の数値プロパティID・WordPressの数値ユーザーIDを渡すと、既存設定を上書きせず、初回の接続確認・専用タブ作成・下書き入稿・集計まで順に実行できる。4番目の引数でURLプレフィックス型のGSCプロパティも指定できる。各手順で失敗したら停止する。cron登録は初回の結果確認後に行う。
+
 1. ConoHaにログインし、レビューしたリリースの `conoha-release.sh` を `~/automation-common/bin/conoha-release.sh` に実行可能モードで設置する。指定したリリースの**完全なGit SHA**を `~/trunkroom-system/config/common-release.sha` に1行で記入する。サイトの個別ディレクトリと設定は上書きしない。
 2. `~/trunkroom-system/config/common-runtime.json` を権限600で作る。GA4のプロパティIDと、WordPressの既存ユーザーIDを設定する。`wp_user_id` には投稿・メディア登録・Gutenbergの固定マークアップを保存できる権限を持つサイト内ユーザーを指定する。
 3. `sync`、`check` の順に実行し、API別に成功を確認する。`check` は接続確認のみ。サービスアカウントへの共有に加え、Drive API、Sheets API、Search Console API、Analytics Data APIをGoogle Cloud側で有効にする。
