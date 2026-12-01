@@ -13,7 +13,10 @@ versions="$site_root/common-releases"
 py="$base/runtime/python/cpython-3.12-linux-x86_64-gnu/bin/python3.12"
 mkdir -p "$versions" "$base/logs"
 exec 9>"$versions/deploy.lock"
-flock -n 9 || exit 0
+if ! flock -n 9; then
+  echo "Another job is running for $site" >&2
+  exit 75
+fi
 
 valid_sha() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
 activate() {
@@ -42,7 +45,12 @@ case "$action" in
       git -C "$tmp" -c core.hooksPath=/dev/null checkout -q --detach "$version"
       "$py" -m venv "$tmp/venv"
       "$tmp/venv/bin/python" -m pip install --disable-pip-version-check -r "$tmp/requirements-conoha.txt"
-      (cd "$tmp"; "$tmp/venv/bin/python" -m unittest -v; php -l wordpress_job.php)
+      (
+        cd "$tmp"
+        "$tmp/venv/bin/python" -c 'from google.auth.transport.requests import Request'
+        "$tmp/venv/bin/python" -m unittest -v
+        php -l wordpress_job.php
+      )
       touch "$tmp/.verified"
       mv -T "$tmp" "$versions/$version"
     fi

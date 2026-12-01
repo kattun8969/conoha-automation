@@ -53,12 +53,12 @@ PY
 "$launcher" trunkroom sync
 run() {
   local status=0
-  "$launcher" trunkroom run "$1" || status=$?
+  "$launcher" trunkroom run "$@" || status=$?
   tail -n 2 "$base/logs/common-trunkroom-$(TZ=Asia/Tokyo date +%F).log"
   return "$status"
 }
 run check
 run init-sheet
-run ingest
+run ingest --expect-package-sha 48aab9d4ac55f1276b793f3a03add8b0bbda706dfddb73e7b3e4694b953324a8
 run report
 echo "First-live commands finished. Verify the Hasune draft and dedicated management tab."

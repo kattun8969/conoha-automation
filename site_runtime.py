@@ -6,6 +6,7 @@ import fcntl
 import hashlib
 import json
 from pathlib import Path
+from secrets import randbelow
 import re
 import subprocess
 import tempfile
@@ -121,7 +122,7 @@ class Site:
         target = quote("'" + tab + "'!" + cells, safe="")
         url = f"{SHEETS}/{workbook}/values/{target}"
         if values is None:
-            return self.google("sheets", url).get("values", [])
+            return self.google("sheets", url + "?valueRenderOption=UNFORMATTED_VALUE").get("values", [])
         return self.google("sheets", url + "?valueInputOption=RAW", method="PUT", payload={"values": values})
 
     @property
@@ -132,10 +133,16 @@ class Site:
         # Only create a new tab. Existing tabs are verified by their ownership marker.
         metadata = self.google("sheets", f"{SHEETS}/{MANAGEMENT}?fields=sheets(properties(title))")
         if self.tab not in {item["properties"]["title"] for item in metadata.get("sheets", [])}:
+            sheet_id = 1 + randbelow(2_000_000_000)
+            marker = [[f"conoha-common:v1:{self.name}"], REPORT_COLUMNS]
             self.google("sheets", f"{SHEETS}/{MANAGEMENT}:batchUpdate", method="POST", payload={
-                "requests": [{"addSheet": {"properties": {"title": self.tab,
-                    "gridProperties": {"rowCount": 2000, "columnCount": 12}}}}]})
-            self.sheets_values(self.tab, "A1", [[f"conoha-common:v1:{self.name}"], list(REPORT_COLUMNS)])
+                "requests": [
+                    {"addSheet": {"properties": {"sheetId": sheet_id, "title": self.tab,
+                        "gridProperties": {"rowCount": 2000, "columnCount": 12}}}},
+                    {"updateCells": {"start": {"sheetId": sheet_id, "rowIndex": 0, "columnIndex": 0},
+                        "rows": [{"values": [{"userEnteredValue": {"stringValue": cell}} for cell in row]}
+                                 for row in marker], "fields": "userEnteredValue"}},
+                ]})
         self.require_sheet()
 
     def require_sheet(self):
@@ -152,7 +159,14 @@ class Site:
         number = matching[0] if matching else 3 + len(rows)
         if number > 2000:
             raise ValueError("sheet_full")
-        self.sheets_values(self.tab, f"A{number}:L{number}", [[key, *values, *[""] * (11 - len(values))]])
+        cells = f"A{number}:L{number}"
+        self.sheets_values(self.tab, cells, [[key, *values, *[""] * (11 - len(values))]])
+        readback = self.sheets_values(self.tab, cells)
+        expected = [key, *values]
+        while expected[-1] == "":
+            expected.pop()
+        if len(readback) != 1 or readback[0] != expected:
+            raise ValueError("sheet_readback_mismatch")
 
     def drive_files(self):
         page = None
@@ -188,25 +202,36 @@ class Site:
             cmd = ["php", str(phar), "--path=" + str(path), *options, "eval-file",
                    str(Path(__file__).with_name("wordpress_job.php")), verb, str(input_file)]
             result = subprocess.run(cmd, capture_output=True, text=True, timeout=150)
+        if result.returncode:
+            match = re.search(r"^Error: ([a-z_]+)\s*$", result.stderr, re.MULTILINE)
+            if match:
+                raise RuntimeError(match[1])
         output = [line[8:] for line in result.stdout.splitlines() if line.startswith("CONOHA: ")]
         if result.returncode or len(output) != 1:
             raise RuntimeError("wordpress_result_unconfirmed")
         return json.loads(output[0])
 
-    def ingest(self):
+    def ingest(self, expected_sha=None):
         self.require_sheet()
         limit = self.settings.get("batch_limit", 3)
         if type(limit) is not int or not 1 <= limit <= 10:
             raise ValueError("invalid_batch_limit")
+        if expected_sha is not None and not re.fullmatch(r"[a-f0-9]{64}", expected_sha):
+            raise ValueError("invalid_expected_package")
         pending = []
         for item in self.drive_files():
             if not item["name"].endswith(".ready.zip"):
                 continue
             sha = item.get("sha256Checksum", "")
+            if expected_sha is not None and sha != expected_sha:
+                continue
             if not re.fullmatch(r"[a-f0-9]{64}", sha) or not 0 < int(item.get("size", 0)) <= 7_000_000:
                 raise ValueError("drive_package_metadata")
-            if not (self.state / f"{sha}.json").is_file():
+            if expected_sha is not None or not (self.state / f"{sha}.json").is_file():
                 pending.append((sha, item["id"]))
+        if expected_sha is not None and not pending:
+            raise ValueError("expected_drive_package_missing")
+        receipts = []
         for sha, file_id in list(dict(pending).items())[:limit]:
             data = self.google("drive", f"{DRIVE}/files/{quote(file_id, safe='')}?alt=media&supportsAllDrives=true",
                                binary=True, max_bytes=7_000_000)
@@ -218,9 +243,12 @@ class Site:
                 if doc.get("site") != self.name:
                     raise ValueError("package_site_mismatch")
                 result = self.wordpress("draft", {"directory": tmp, "sha": sha, "domain": self.domain})
+            if result.get("status") != "draft" or type(result.get("id")) is not int or result["id"] < 1:
+                raise ValueError("invalid_wordpress_draft_receipt")
             self.store_row(sha, [result["status"], result["id"]])
             atomic_json(self.state / f"{sha}.json", result)
-        return {"processed": min(len(dict(pending)), limit)}
+            receipts.append(result["id"])
+        return {"processed": len(receipts), "draft_ids": receipts}
 
     def publish(self, sha):
         if not self.settings.get("publish_enabled") or not re.fullmatch(r"[a-f0-9]{64}", sha):
@@ -325,6 +353,7 @@ def main():
     p.add_argument("site", choices=SITES)
     p.add_argument("task", choices=("check", "init-sheet", "ingest", "publish", "report"))
     p.add_argument("--sha")
+    p.add_argument("--expect-package-sha")
     args = p.parse_args()
     try:
         site = Site(Path.home(), args.site)
@@ -339,8 +368,8 @@ def main():
                 if ((base / "PAUSE").exists() or (base / f"PAUSE-{site.domain}").exists()
                         or args.task not in allowed[site.settings.get("mode", "off")]):
                     print(json.dumps({"status": "paused", "site": site.name, "task": args.task}))
-                    return 0
-            action = {"check": site.check, "init-sheet": site.init_sheet, "ingest": site.ingest,
+                    return int(args.expect_package_sha is not None)
+            action = {"check": site.check, "init-sheet": site.init_sheet, "ingest": lambda: site.ingest(args.expect_package_sha),
                       "publish": lambda: site.publish(args.sha or ""), "report": site.report}[args.task]
             try:
                 result = action() or {}
