@@ -4,8 +4,6 @@
 
 ## 初回のトランクルーム入稿
 
-ConoHa上へ移した `first-live-trunkroom.sh` に、レビュー済みの完全SHA・GA4の数値プロパティID・WordPressの数値ユーザーIDを渡すと、既存設定を上書きせず、初回の接続確認・専用タブ作成・下書き入稿・集計まで順に実行できる。4番目の引数でURLプレフィックス型のGSCプロパティも指定できる。各手順で失敗したら停止する。cron登録は初回の結果確認後に行う。
-
 1. ConoHaにログインし、レビューしたリリースの `conoha-release.sh` を `~/automation-common/bin/conoha-release.sh` に実行可能モードで設置する。指定したリリースの**完全なGit SHA**を `~/trunkroom-system/config/common-release.sha` に1行で記入する。サイトの個別ディレクトリと設定は上書きしない。
 2. `~/trunkroom-system/config/common-runtime.json` を権限600で作る。GA4のプロパティIDと、WordPressの既存ユーザーIDを設定する。`wp_user_id` には投稿・メディア登録・Gutenbergの固定マークアップを保存できる権限を持つサイト内ユーザーを指定する。
 3. `sync`、`check` の順に実行し、API別に成功を確認する。`check` は接続確認のみ。サービスアカウントへの共有に加え、Drive API、Sheets API、Search Console API、Analytics Data APIをGoogle Cloud側で有効にする。
@@ -48,6 +46,20 @@ python3 pack_article.py trunkroom hasune-trunkroom '蓮根駅周辺のトラン�
 ```
 
 対象Driveフォルダへの `.ready.zip` の配置は下書き登録の指示になる。アップロード権限は運用担当者に限定する。未承認の原稿は別フォルダで管理する。公開記事、固定ページ、他の下書きとslugが衝突した場合は更新せず停止する。処理失敗時は対象ZIPを修正前に隔離し、既存下書きと照合する。Sheets更新だけが失敗した場合は同じZIPで再実行すると、同じWP投稿を検証して同じ行を完了させる。メディア登録開始後にエラーになった場合、ハッシュ名のメディアが残ることがある。
+
+## トランクルームのGitHub入稿
+
+通常チャットからの登録手順とマニフェスト仕様は、[trunkroom-growthのREADME](https://github.com/kattun8969/trunkroom-growth#githubからの下書き入稿)を参照。入稿元は非公開の `kattun8969/trunkroom-growth` の `trunkroom-intake` ブランチ。
+
+ConoHaの `~/trunkroom-system/config/github-intake.token` に対象リポジトリだけを選んだFine-grainedトークンを権限600で置く。権限は Contents: Read-only。ファイルを設置すると次の入稿実行からGitHubを読み、無い場合はDrive入稿を使う。既存のcronが毎時12分・42分に入稿を実行する。
+
+```bash
+launcher="$HOME/automation-common/bin/conoha-release.sh"
+"$launcher" trunkroom run check
+"$launcher" trunkroom run ingest --github-inbox-id <入稿ID>
+```
+
+`check` に `github_intake: ok` が出ればブランチを読み取れている。同じ入稿IDを再実行し、初回の投稿IDと専用タブの `draft`、再実行の0件を確認する。手動指定はその入稿IDだけを処理する。通常実行時は既存のバッチ枠でDriveを先に処理する。同じGitHub原稿は同じZIPハッシュになるため再登録されない。別のパッケージが既存slugを使った場合は既存投稿を保護するため `slug_conflict` になる。GitHub原稿のエラーはログの `github_errors` に入稿IDとエラー種別を出す。認証エラーも日次ログで確認する。
 
 ## 3サイトの運用
 

@@ -19,6 +19,7 @@ if ! flock -n 9; then
 fi
 
 valid_sha() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
+git_in_stage() ( cd "$tmp" && git "$@" )
 activate() {
   local version="$1" old=""
   [[ -f "$versions/$version/.verified" ]]
@@ -39,10 +40,10 @@ case "$action" in
     if [[ ! -f "$versions/$version/.verified" ]]; then
       tmp=$(mktemp -d "$versions/.stage.XXXXXXXX")
       trap 'rm -rf -- "$tmp"' EXIT
-      git -C "$tmp" init -q
-      git -C "$tmp" fetch --no-tags --depth=1 https://github.com/kattun8969/conoha-automation.git "$version"
-      [[ $(git -C "$tmp" rev-parse FETCH_HEAD) == "$version" ]]
-      git -C "$tmp" -c core.hooksPath=/dev/null checkout -q --detach "$version"
+      git_in_stage init -q
+      git_in_stage fetch --no-tags --depth=1 https://github.com/kattun8969/conoha-automation.git "$version"
+      [[ $(git_in_stage rev-parse FETCH_HEAD) == "$version" ]]
+      git_in_stage -c core.hooksPath=/dev/null checkout -q --detach "$version"
       "$py" -m venv "$tmp/venv"
       "$tmp/venv/bin/python" -m pip install --disable-pip-version-check -r "$tmp/requirements-conoha.txt"
       (

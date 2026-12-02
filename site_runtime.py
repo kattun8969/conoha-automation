@@ -17,6 +17,7 @@ import zipfile
 from zoneinfo import ZoneInfo
 
 from article_package import validate
+from github_intake import GitHubInbox, PACKAGE_ID
 
 SITES = {
     "trunkroom": ("trunkroom-navi.click", "trunkroom-growth", "1eTPufzXXD1zWjr4DuKTjRmdYx9rzKiAg"),
@@ -110,10 +111,10 @@ class Site:
         if service not in self.tokens:
             from google.auth.transport.requests import Request as GoogleRequest
             from google.oauth2.service_account import Credentials
-            cred = Credentials.from_service_account_file(
-                str(self.config / "google-service-account.json"), scopes=[SCOPES[service]])
-            if cred.token_uri != "https://oauth2.googleapis.com/token":
+            info = json.loads((self.config / "google-service-account.json").read_bytes())
+            if info.get("token_uri") != "https://oauth2.googleapis.com/token":
                 raise ValueError("unexpected_token_endpoint")
+            cred = Credentials.from_service_account_info(info, scopes=[SCOPES[service]])
             cred.refresh(GoogleRequest())
             self.tokens[service] = cred.token
         return request(url, headers={"Authorization": "Bearer " + self.tokens[service]}, **kwargs)
@@ -211,13 +212,19 @@ class Site:
             raise RuntimeError("wordpress_result_unconfirmed")
         return json.loads(output[0])
 
-    def ingest(self, expected_sha=None):
-        self.require_sheet()
-        limit = self.settings.get("batch_limit", 3)
-        if type(limit) is not int or not 1 <= limit <= 10:
-            raise ValueError("invalid_batch_limit")
-        if expected_sha is not None and not re.fullmatch(r"[a-f0-9]{64}", expected_sha):
-            raise ValueError("invalid_expected_package")
+    def ingest_package(self, data, sha):
+        with tempfile.TemporaryDirectory(dir=self.state) as tmp:
+            doc = unpack(data, Path(tmp))
+            if doc.get("site") != self.name:
+                raise ValueError("package_site_mismatch")
+            result = self.wordpress("draft", {"directory": tmp, "sha": sha, "domain": self.domain})
+        if result.get("status") != "draft" or type(result.get("id")) is not int or result["id"] < 1:
+            raise ValueError("invalid_wordpress_draft_receipt")
+        self.store_row(sha, [result["status"], result["id"]])
+        atomic_json(self.state / f"{sha}.json", result)
+        return result["id"]
+
+    def ingest_drive(self, limit, expected_sha):
         pending = []
         for item in self.drive_files():
             if not item["name"].endswith(".ready.zip"):
@@ -237,18 +244,68 @@ class Site:
                                binary=True, max_bytes=7_000_000)
             if digest(data) != sha:
                 raise ValueError("drive_package_changed")
-            with tempfile.TemporaryDirectory(dir=self.state) as tmp:
-                directory = Path(tmp)
-                doc = unpack(data, directory)
-                if doc.get("site") != self.name:
-                    raise ValueError("package_site_mismatch")
-                result = self.wordpress("draft", {"directory": tmp, "sha": sha, "domain": self.domain})
-            if result.get("status") != "draft" or type(result.get("id")) is not int or result["id"] < 1:
-                raise ValueError("invalid_wordpress_draft_receipt")
-            self.store_row(sha, [result["status"], result["id"]])
-            atomic_json(self.state / f"{sha}.json", result)
-            receipts.append(result["id"])
-        return {"processed": len(receipts), "draft_ids": receipts}
+            receipts.append(self.ingest_package(data, sha))
+        return receipts
+
+    def github_intake_enabled(self):
+        return self.name == "trunkroom" and (self.config / "github-intake.token").exists()
+
+    def github_inbox(self):
+        return GitHubInbox(self.config / "github-intake.token")
+
+    def ingest_github(self, limit, target):
+        inbox = self.github_inbox()
+        packages = inbox.packages()
+        if target is not None:
+            if target not in packages:
+                raise ValueError("expected_github_package_missing")
+            packages = {target: packages[target]}
+
+        receipts, errors = [], []
+        attempts = 0
+        for name, files in packages.items():
+            marker = self.state / f"github-{inbox.fingerprint(files)}.json"
+            if marker.is_file():
+                continue
+            if len(receipts) >= limit or attempts >= max(5, limit):
+                break
+            attempts += 1
+            try:
+                package = inbox.ready_zip(files)
+                sha = digest(package)
+                if not (self.state / f"{sha}.json").is_file():
+                    receipts.append(self.ingest_package(package, sha))
+                atomic_json(marker, {"package_sha": sha})
+            except (ValueError, KeyError, TypeError, RuntimeError) as error:
+                # Record only the exception type and package ID. The article and
+                # response body can contain private inputs.
+                errors.append({"id": name, "error": type(error).__name__})
+                if isinstance(error, RuntimeError) and error.args == ("slug_conflict",):
+                    errors[-1]["error"] = "slug_conflict"
+        return receipts, errors
+
+    def ingest(self, expected_sha=None, github_inbox_id=None):
+        self.require_sheet()
+        limit = self.settings.get("batch_limit", 3)
+        if type(limit) is not int or not 1 <= limit <= 10:
+            raise ValueError("invalid_batch_limit")
+        if expected_sha is not None and not re.fullmatch(r"[a-f0-9]{64}", expected_sha):
+            raise ValueError("invalid_expected_package")
+        if github_inbox_id is not None and (
+                expected_sha is not None or len(github_inbox_id) > 90
+                or not re.fullmatch(PACKAGE_ID, github_inbox_id) or not self.github_intake_enabled()):
+            raise ValueError("invalid_or_disabled_github_intake")
+
+        receipts = [] if github_inbox_id else self.ingest_drive(limit, expected_sha)
+        errors = []
+        remaining = limit - len(receipts)
+        if expected_sha is None and remaining and self.github_intake_enabled():
+            github_receipts, errors = self.ingest_github(remaining, github_inbox_id)
+            receipts.extend(github_receipts)
+        result = {"processed": len(receipts), "draft_ids": receipts}
+        if errors:
+            result["github_errors"] = errors
+        return result
 
     def publish(self, sha):
         if not self.settings.get("publish_enabled") or not re.fullmatch(r"[a-f0-9]{64}", sha):
@@ -322,6 +379,8 @@ class Site:
         if self.name == "trunkroom":
             checks["legacy_sheets_read"] = lambda: self.google(
                 "sheets", f"{SHEETS}/1nCjrqV_beW7bqJ95T5-w_EkjmqD85ss8Lcqmt6kY3dQ?fields=spreadsheetId")
+        if self.github_intake_enabled():
+            checks["github_intake"] = lambda: self.github_inbox().packages()
         statuses = {}
         for name, action in checks.items():
             try:
@@ -353,8 +412,12 @@ def main():
     p.add_argument("site", choices=SITES)
     p.add_argument("task", choices=("check", "init-sheet", "ingest", "publish", "report"))
     p.add_argument("--sha")
-    p.add_argument("--expect-package-sha")
+    sources = p.add_mutually_exclusive_group()
+    sources.add_argument("--expect-package-sha")
+    sources.add_argument("--github-inbox-id")
     args = p.parse_args()
+    if args.github_inbox_id is not None and args.task != "ingest":
+        p.error("--github-inbox-id requires ingest")
     try:
         site = Site(Path.home(), args.site)
         base = site.home / "automation-common"
@@ -368,12 +431,13 @@ def main():
                 if ((base / "PAUSE").exists() or (base / f"PAUSE-{site.domain}").exists()
                         or args.task not in allowed[site.settings.get("mode", "off")]):
                     print(json.dumps({"status": "paused", "site": site.name, "task": args.task}))
-                    return int(args.expect_package_sha is not None)
-            action = {"check": site.check, "init-sheet": site.init_sheet, "ingest": lambda: site.ingest(args.expect_package_sha),
+                    return int(args.expect_package_sha is not None or args.github_inbox_id is not None)
+            action = {"check": site.check, "init-sheet": site.init_sheet,
+                      "ingest": lambda: site.ingest(args.expect_package_sha, args.github_inbox_id),
                       "publish": lambda: site.publish(args.sha or ""), "report": site.report}[args.task]
             try:
                 result = action() or {}
-                ok = args.task != "check" or all(v == "ok" for v in result.values())
+                ok = (args.task != "check" or all(v == "ok" for v in result.values())) and not result.get("github_errors")
                 if args.task in {"ingest", "publish", "report"}:
                     site.github_status(args.task, ok)
                 print(json.dumps({"site": site.name, "task": args.task, "result": result}))

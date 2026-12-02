@@ -37,6 +37,7 @@ class RuntimeTests(unittest.TestCase):
         site = Site.__new__(Site)
         site.name = "trunkroom"
         site.domain = "trunkroom-navi.click"
+        site.config = self.root
         site.state = self.root
         site.settings = {}
         data = self.output.read_bytes()
