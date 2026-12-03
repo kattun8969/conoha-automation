@@ -78,7 +78,7 @@ class GitHubIntakeTests(unittest.TestCase):
         (self.root / "github-intake.token").touch()
         site.github_inbox = Mock(return_value=self.inbox)
         site.require_sheet = Mock()
-        site.ingest_drive = Mock(return_value=[])
+        site.ingest_drive = Mock(return_value=([], []))
         site.wordpress = Mock(return_value={"status": "draft", "id": 123, "snapshot": "verified"})
         site.store_row = Mock(side_effect=[RuntimeError(), None])
 
@@ -99,7 +99,7 @@ class GitHubIntakeTests(unittest.TestCase):
         site.config = self.root
         site.settings = {"batch_limit": 1}
         site.require_sheet = Mock()
-        site.ingest_drive = Mock(return_value=[101])
+        site.ingest_drive = Mock(return_value=([101], []))
         site.github_inbox = Mock(side_effect=AssertionError("should not open GitHub"))
         self.assertEqual(site.ingest(), {"processed": 1, "draft_ids": [101]})
         (self.root / "github-intake.token").touch()
