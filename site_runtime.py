@@ -355,6 +355,16 @@ class Site:
             result["github_errors"] = errors
         return result
 
+    def audit(self, post_id):
+        if type(post_id) is not int or post_id < 1:
+            raise ValueError("invalid_audit_id")
+        self.require_sheet()
+        result = self.wordpress("audit", {"id": post_id, "domain": self.domain})
+        if result.get("id") != post_id or result.get("status") not in {"draft", "publish"}:
+            raise ValueError("invalid_audit_receipt")
+        self.store_row(f"audit:{post_id}", [json.dumps(result, ensure_ascii=True, separators=(",", ":"))])
+        return result
+
     def publish(self, sha):
         if not self.settings.get("publish_enabled") or not re.fullmatch(r"[a-f0-9]{64}", sha):
             raise ValueError("publish_not_enabled")
@@ -458,12 +468,15 @@ def main():
     os.umask(0o077)
     p = argparse.ArgumentParser()
     p.add_argument("site", choices=SITES)
-    p.add_argument("task", choices=("check", "init-sheet", "ingest", "publish", "report"))
+    p.add_argument("task", choices=("check", "init-sheet", "ingest", "publish", "report", "audit"))
     p.add_argument("--sha")
+    p.add_argument("--post-id", type=int)
     sources = p.add_mutually_exclusive_group()
     sources.add_argument("--expect-package-sha")
     sources.add_argument("--github-inbox-id")
     args = p.parse_args()
+    if (args.task == "audit") != (args.post_id is not None):
+        p.error("--post-id is required for audit and only accepted for audit")
     if args.github_inbox_id is not None and args.task != "ingest":
         p.error("--github-inbox-id requires ingest")
     try:
@@ -482,6 +495,7 @@ def main():
                     return int(args.expect_package_sha is not None or args.github_inbox_id is not None)
             action = {"check": site.check, "init-sheet": site.init_sheet,
                       "ingest": lambda: site.ingest(args.expect_package_sha, args.github_inbox_id),
+                      "audit": lambda: site.audit(args.post_id),
                       "publish": lambda: site.publish(args.sha or ""), "report": site.report}[args.task]
             try:
                 result = action() or {}
