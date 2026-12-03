@@ -56,8 +56,8 @@ class GitHubIntakeTests(unittest.TestCase):
         token.chmod(0o600)
         for name, repo, branch in (
             ("trunkroom", "trunkroom-growth", "trunkroom-intake"),
-            ("mynewgear", "mynewgear", "mynewgear-intake"),
-            ("minna", "slot-intelligence-demo", "minna-intake"),
+            ("mynewgear", "conoha-intake", "mynewgear-intake"),
+            ("minna", "conoha-intake", "minna-intake"),
         ):
             with self.subTest(site=name):
                 site = Site.__new__(Site)
