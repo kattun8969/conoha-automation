@@ -68,10 +68,10 @@ launcher="$HOME/automation-common/bin/conoha-release.sh"
 | site | repository | branch |
 |---|---|---|
 | trunkroom | kattun8969/trunkroom-growth | trunkroom-intake |
-| mynewgear | kattun8969/mynewgear | mynewgear-intake |
-| minna | kattun8969/slot-intelligence-demo | minna-intake |
+| mynewgear | kattun8969/conoha-intake | mynewgear-intake |
+| minna | kattun8969/conoha-intake | minna-intake |
 
-各ブランチの `inbox/<入稿ID>/article.html`、画像の `<名前>.webp.b64` を先に配置し、整合する `article.json` を最後に配置する。マニフェストの site は対象サイトと一致させる。原稿の公開状態は draft 固定。入力ブランチには機密情報を置かない。公開リポジトリの場合は入稿原稿も公開されるため、非公開の入稿元が確保できるまでトークンを設置せずDriveを利用する。
+各ブランチの `inbox/<入稿ID>/article.html`、画像の `<名前>.webp.b64` を先に配置し、整合する `article.json` を最後に配置する。マニフェストの site は対象サイトと一致させる。原稿の公開状態は draft 固定。入力ブランチには機密情報を置かない。ギター・スロットの入稿元は非公開 conoha-intake に限定する。トランクルームは実証済みの旧経路を維持する。
 
 各サイトの config/github-intake.token は権限600、対象リポジトリのContents Read-onlyのみ。既存github.token、github-report.tokenとは別ファイル。専用トークンがない場合は従来通りDriveのみ。トランクルームのブランチ・トークン・処理順は維持する。承認済みSHA適用後に check、対象ID指定の ingest、再実行、WP下書きと画像の読み戻しを確認するまで展開完了としない。cronとpublish_enabledは変更不要。
 
