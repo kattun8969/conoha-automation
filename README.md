@@ -1,2 +1,61 @@
-# conoha-automation
-3サイト共通のConoHa自動実行基盤
+# ConoHa共通運用基盤
+
+既存の監視とステージ用の `health.sh`、`stage.sh`、`poll.sh` を維持する。`conoha-release.sh` を追加のランチャーとして使用する。最初は trunkroom のみを動かす。
+
+## 初回のトランクルーム入稿
+
+ConoHa上へ移した `first-live-trunkroom.sh` に、レビュー済みの完全SHA・GA4の数値プロパティID・WordPressの数値ユーザーIDを渡すと、既存設定を上書きせず、初回の接続確認・専用タブ作成・下書き入稿・集計まで順に実行できる。4番目の引数でURLプレフィックス型のGSCプロパティも指定できる。各手順で失敗したら停止する。cron登録は初回の結果確認後に行う。
+
+1. ConoHaにログインし、レビューしたリリースの `conoha-release.sh` を `~/automation-common/bin/conoha-release.sh` に実行可能モードで設置する。指定したリリースの**完全なGit SHA**を `~/trunkroom-system/config/common-release.sha` に1行で記入する。サイトの個別ディレクトリと設定は上書きしない。
+2. `~/trunkroom-system/config/common-runtime.json` を権限600で作る。GA4のプロパティIDと、WordPressの既存ユーザーIDを設定する。`wp_user_id` には投稿・メディア登録・Gutenbergの固定マークアップを保存できる権限を持つサイト内ユーザーを指定する。
+3. `sync`、`check` の順に実行し、API別に成功を確認する。`check` は接続確認のみ。サービスアカウントへの共有に加え、Drive API、Sheets API、Search Console API、Analytics Data APIをGoogle Cloud側で有効にする。
+4. `init-sheet` を実行する。共通管理シートに専用タブ `ConoHa v1 trunkroom` を追加する。既存トランクルーム管理シートへのアクセスは `check` の読み取り検証に限定する。
+5. 下記の入稿パッケージを作り、サイトと対応するDriveフォルダにアップロードする。`ingest` を1回実行し、出力の件数、専用タブの `draft` と投稿ID、WordPressのPC・スマホプレビューを確認する。同じDriveファイルで2回目の実行が0件になることを確認する。
+6. `report` を1回実行し、期間とクリック・表示・セッションを専用タブで確認する。初回が通ったサイトだけ同じコミットの `install-common-cron.sh` にサイト名を指定して実行する。
+
+設定例
+
+```json
+{
+  "mode": "active",
+  "gsc_property": "sc-domain:trunkroom-navi.click",
+  "ga4_property": "REPLACE_WITH_GA4_PROPERTY_ID",
+  "wp_user_id": 0,
+  "batch_limit": 1,
+  "publish_enabled": false,
+  "github_reports": false
+}
+```
+
+```sh
+launcher="$HOME/automation-common/bin/conoha-release.sh"
+"$launcher" trunkroom sync
+"$launcher" trunkroom run check
+"$launcher" trunkroom run init-sheet
+"$launcher" trunkroom run ingest
+"$launcher" trunkroom run report
+```
+
+実行結果は `~/automation-common/logs/common-trunkroom-YYYY-MM-DD.log`。入稿の検証が終わるまで公開フラグを有効にしない。手動の公開承認後、`publish_enabled` を true にし、シートに記録されたパッケージSHAに対し `run publish --sha <SHA256>` を実行する。これは登録した下書きのタイトル・slug・本文・アイキャッチが読み戻し時点の値と一致する場合のみ公開する。cronは公開を起動しない。
+
+## 原稿・画像
+
+入力はGutenberg本文とWebP。記事の調査・執筆や画像作成は入稿処理の外で行う。トランクルームでは最新版原稿見本の固定ブロックと広告を保持した本文を使う。画像URLは本文の `images/画像名.webp` で参照するか `asset://画像名.webp` として指定する。サイトとスラッグ、本文・各画像のSHA、アイキャッチをmanifestに記録する。
+
+```sh
+python3 pack_article.py trunkroom hasune-trunkroom '蓮根駅周辺のトランクルーム4選' \
+  hasune-wordpress.html images hasune.ready.zip --featured hasune-eyecatch.webp
+```
+
+対象Driveフォルダへの `.ready.zip` の配置は下書き登録の指示になる。アップロード権限は運用担当者に限定する。未承認の原稿は別フォルダで管理する。公開記事、固定ページ、他の下書きとslugが衝突した場合は更新せず停止する。処理失敗時は対象ZIPを修正前に隔離し、既存下書きと照合する。Sheets更新だけが失敗した場合は同じZIPで再実行すると、同じWP投稿を検証して同じ行を完了させる。メディア登録開始後にエラーになった場合、ハッシュ名のメディアが残ることがある。
+
+## 3サイトの運用
+
+`trunkroom`、`mynewgear`、`minna` ごとに、非公開の `config`、`common-runtime-state`、`common-releases` を利用する。GA4プロパティとWordPressユーザーは各サイトの値を指定する。GSCのドメインプロパティを共有していない場合は、同じドメインのHTTPS URLプレフィックスを指定する。
+
+- `off` ですべての定期処理を停止、`monitor` で集計のみ、`active` で集計と下書き入稿を再開する。既存共通のPAUSEファイルも尊重する。
+- バージョン更新では対象サイトのローカルSHAだけを変更する。cronで新しい版を取得し、テストとPHP構文チェック後にアクティブ版を切り替える。取得・テスト失敗時は元の版が残る。`rollback` では直前版に切り戻し、次のcronでも戻した版を使用する。初回版には切り戻し先がない。切り戻しの対象はコードと依存で、すでに保存された記事やシート行は維持する。
+- ソフトウェア依存はリリースごとの仮想環境に分離する。共有PHP、Python、WP-CLI、WordPress本体は既存サイトの更新手順で管理する。
+- 集計は、最新4日分を避けた28日を日本時間の日付で選び、GSC確定値とGA4のホスト名別集計を1行に記録する。GA4収益とASP確定収益は別列。任意の非公開 `finance-jpy.csv` に `date,confirmed_revenue_jpy,cost_jpy` を入れると期間合計を表示する。ASPからの自動取得はこの処理に含まれない。
+- GitHub運用報告を有効にするには `github_reports:true` とサイトリポジトリの `report_commit` に完全なコミットSHAを指定する。専用トークンのCommit statuses書き込み権限が必要。報告はサイト・処理名・成功／失敗のみ。
+- `run` の日次ログは30日より古いものを整理する。固定名の同期ログは実行ごとに上書きする。障害時はサイトを停止し、ログと下書きIDを照合してから再開する。公開記事と既存cronに対する自動復旧操作は行わない。
