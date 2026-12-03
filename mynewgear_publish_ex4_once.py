@@ -57,7 +57,7 @@ def main(execute):
     state = site / "common-runtime-state"
     cfg = site / "config/common-runtime.json"
     runtime = site / "common-releases/current/site_runtime.py"
-    python = home / "automation-common/runtime/python/cpython-3.12-linux-x86_64-gnu/bin/python3.12"
+    python = site / "common-releases/current/venv/bin/python"
     config = json.loads(cfg.read_text(encoding="utf-8"))
     if config.get("mode") != "active" or not isinstance(config.get("wp_user_id"), int):
         raise RuntimeError("runtime_not_active_or_no_editor")
