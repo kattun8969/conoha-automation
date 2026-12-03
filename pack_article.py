@@ -11,7 +11,16 @@ from site_runtime import SITES, digest, unpack
 
 def pack(site, slug, title, html, images, featured, output):
     body = html.read_text(encoding="utf-8")
-    body = re.sub(r'(?<=["\x27])(?:\./)?images/([a-zA-Z0-9_-]+\.webp)', r'asset://\1', body)
+    body = re.sub(
+        r'(?<=["\x27])(?:\./)?images/([a-zA-Z0-9_-]+\.webp)',
+        r'asset://\1',
+        body,
+    )
+    body = re.sub(
+        r'(?i)(<img\b[^>]*?\s+src\s*=\s*)(["\x27])(?:\./)?([a-zA-Z0-9_-]+\.webp)\2',
+        r'\1\2asset://\3\2',
+        body,
+    )
     names = set(re.findall(r'asset://([a-zA-Z0-9_-]+\.webp)', body))
     if featured:
         if not re.fullmatch(r"[a-zA-Z0-9_-]+\.webp", featured):

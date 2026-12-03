@@ -27,6 +27,28 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(doc["featured_image"], "cover.webp")
         self.assertIn("asset://cover.webp", (directory / "article.html").read_text())
 
+    def test_pack_rewrites_relative_image_and_preserves_remote_image(self):
+        self.html.write_text(
+            '<img src="./cover.webp"><img src="https://example.com/remote.webp">',
+            encoding="utf-8",
+        )
+        output = self.root / "relative.ready.zip"
+        pack("trunkroom", "relative", "記事", self.html, self.root, None, output)
+        directory = self.root / "relative"
+        directory.mkdir()
+        unpack(output.read_bytes(), directory)
+        self.assertEqual(
+            (directory / "article.html").read_text(encoding="utf-8"),
+            '<img src="asset://cover.webp"><img src="https://example.com/remote.webp">',
+        )
+
+    def test_pack_does_not_leave_zip_when_relative_image_is_missing(self):
+        self.html.write_text('<img src="missing.webp">', encoding="utf-8")
+        output = self.root / "missing.ready.zip"
+        with self.assertRaisesRegex(ValueError, "missing_or_oversized_asset: missing.webp"):
+            pack("trunkroom", "missing", "記事", self.html, self.root, None, output)
+        self.assertFalse(output.exists())
+
     def test_archive_cannot_escape_inbox(self):
         with zipfile.ZipFile(self.output, "a") as archive:
             archive.writestr("../unexpected", "content")
@@ -58,6 +80,72 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(site.ingest(sha), {"processed": 1, "draft_ids": [123]})
         with self.assertRaisesRegex(ValueError, "expected_drive_package_missing"):
             site.ingest("b" * 64)
+
+    def test_invalid_drive_inputs_do_not_block_valid_package(self):
+        site = Site.__new__(Site)
+        site.name = "trunkroom"
+        site.config = self.root
+        site.state = self.root
+        site.settings = {"batch_limit": 1}
+        valid = self.output.read_bytes()
+        invalid = b"not a zip"
+        bad_sha, good_sha = digest(invalid), digest(valid)
+        site.drive_files = Mock(return_value=[
+            {"name": "bad-meta.ready.zip", "size": 0, "id": "metadata"},
+            {"name": "bad-zip.ready.zip", "size": len(invalid), "id": "bad", "sha256Checksum": bad_sha},
+            {"name": "valid.ready.zip", "size": len(valid), "id": "valid", "sha256Checksum": good_sha},
+        ])
+        site.require_sheet = Mock()
+        site.google = Mock(side_effect=[invalid, valid])
+        site.ingest_package = Mock(return_value=123)
+        result = site.ingest()
+        self.assertEqual(result["draft_ids"], [123])
+        self.assertEqual(len(result["drive_errors"]), 2)
+        site.ingest_package.assert_called_once_with(valid, good_sha)
+
+    def test_targeted_bad_drive_input_still_fails(self):
+        site = Site.__new__(Site)
+        site.name = "trunkroom"
+        site.config = self.root
+        site.state = self.root
+        site.settings = {}
+        data = b"bad zip"
+        sha = digest(data)
+        site.drive_files = Mock(return_value=[
+            {"name": "bad.ready.zip", "size": len(data), "id": "bad", "sha256Checksum": sha},
+        ])
+        site.require_sheet = Mock()
+        site.google = Mock(return_value=data)
+        site.ingest_package = Mock()
+        with self.assertRaises(zipfile.BadZipFile):
+            site.ingest(sha)
+        site.ingest_package.assert_not_called()
+
+    def test_job_result_records_only_safe_summary(self):
+        site = Site.__new__(Site)
+        site.store_row = Mock()
+        site.record_job_result("ingest", {"processed": 1, "draft_ids": [123],
+                               "drive_errors": [{"error": "private details"}],
+                               "unrecognized": "private token"}, False)
+        key, values = site.store_row.call_args.args
+        import json
+        receipt = json.loads(values[0])
+        self.assertEqual(key, "job:ingest")
+        self.assertEqual(receipt["status"], "error")
+        self.assertEqual(receipt["processed"], 1)
+        self.assertEqual(receipt["draft_ids"], [123])
+        self.assertEqual(receipt["drive_errors"], 1)
+        self.assertNotIn("private", values[0])
+        self.assertTrue(receipt["at"].endswith("+09:00"))
+
+    def test_job_failure_does_not_include_exception_message(self):
+        site = Site.__new__(Site)
+        site.store_row = Mock()
+        site.record_job_result("report", {}, False, RuntimeError("secret"))
+        key, values = site.store_row.call_args.args
+        self.assertEqual(key, "job:report")
+        self.assertIn("RuntimeError", values[0])
+        self.assertNotIn("secret", values[0])
 
     def test_sheet_reuses_key_and_does_not_write_without_marker(self):
         site = Site.__new__(Site)

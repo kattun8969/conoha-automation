@@ -169,6 +169,31 @@ class Site:
         if len(readback) != 1 or readback[0] != expected:
             raise ValueError("sheet_readback_mismatch")
 
+    def record_job_result(self, task, result, ok, failure=None):
+        """Overwrite only a dedicated latest-run row in the owned site tab."""
+        if task not in {"ingest", "report", "publish"}:
+            raise ValueError("invalid_job_receipt_task")
+        receipt = {"at": datetime.now(ZoneInfo("Asia/Tokyo")).isoformat(timespec="seconds"),
+                   "status": "ok" if ok else "error"}
+        for field in ("processed", "periods", "published"):
+            value = result.get(field)
+            if type(value) is int and value >= 0:
+                receipt[field] = value
+        ids = result.get("draft_ids", [])
+        if isinstance(ids, list) and all(type(i) is int and i > 0 for i in ids):
+            if ids:
+                receipt["draft_ids"] = ids
+        for field in ("drive_errors", "github_errors"):
+            value = result.get(field)
+            if isinstance(value, list) and value:
+                receipt[field] = len(value)
+        if failure:
+            # No exception message, paths, credentials, or source article data.
+            receipt["error_type"] = type(failure).__name__
+            if isinstance(failure, HTTPError):
+                receipt["http_code"] = failure.code
+        self.store_row("job:" + task, [json.dumps(receipt, ensure_ascii=True, separators=(",", ":"))])
+
     def drive_files(self):
         page = None
         for _ in range(100):
@@ -225,27 +250,48 @@ class Site:
         return result["id"]
 
     def ingest_drive(self, limit, expected_sha):
-        pending = []
+        pending, errors = [], []
         for item in self.drive_files():
             if not item["name"].endswith(".ready.zip"):
                 continue
             sha = item.get("sha256Checksum", "")
             if expected_sha is not None and sha != expected_sha:
                 continue
-            if not re.fullmatch(r"[a-f0-9]{64}", sha) or not 0 < int(item.get("size", 0)) <= 7_000_000:
-                raise ValueError("drive_package_metadata")
+            try:
+                valid = bool(re.fullmatch(r"[a-f0-9]{64}", sha)) and 0 < int(item.get("size", 0)) <= 7_000_000
+            except (TypeError, ValueError):
+                valid = False
+            if not valid:
+                if expected_sha is not None:
+                    raise ValueError("drive_package_metadata")
+                errors.append({"error": "drive_package_metadata"})
+                continue
             if expected_sha is not None or not (self.state / f"{sha}.json").is_file():
                 pending.append((sha, item["id"]))
         if expected_sha is not None and not pending:
             raise ValueError("expected_drive_package_missing")
         receipts = []
-        for sha, file_id in list(dict(pending).items())[:limit]:
+        for sha, file_id in dict(pending).items():
+            if len(receipts) >= limit:
+                break
             data = self.google("drive", f"{DRIVE}/files/{quote(file_id, safe='')}?alt=media&supportsAllDrives=true",
                                binary=True, max_bytes=7_000_000)
-            if digest(data) != sha:
-                raise ValueError("drive_package_changed")
+            try:
+                if digest(data) != sha:
+                    raise ValueError("drive_package_changed")
+                # Validate before any WordPress or Sheets writes. Only input errors
+                # are isolated; shared-service/write failures still stop the job.
+                with tempfile.TemporaryDirectory(dir=self.state) as tmp:
+                    doc = unpack(data, Path(tmp))
+                    if doc.get("site") != self.name:
+                        raise ValueError("package_site_mismatch")
+            except (ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:
+                if expected_sha is not None:
+                    raise
+                errors.append({"sha": sha, "error": type(error).__name__})
+                continue
             receipts.append(self.ingest_package(data, sha))
-        return receipts
+        return receipts, errors
 
     def github_intake_enabled(self):
         return self.name == "trunkroom" and (self.config / "github-intake.token").exists()
@@ -296,13 +342,15 @@ class Site:
                 or not re.fullmatch(PACKAGE_ID, github_inbox_id) or not self.github_intake_enabled()):
             raise ValueError("invalid_or_disabled_github_intake")
 
-        receipts = [] if github_inbox_id else self.ingest_drive(limit, expected_sha)
+        receipts, drive_errors = ([], []) if github_inbox_id else self.ingest_drive(limit, expected_sha)
         errors = []
         remaining = limit - len(receipts)
         if expected_sha is None and remaining and self.github_intake_enabled():
             github_receipts, errors = self.ingest_github(remaining, github_inbox_id)
             receipts.extend(github_receipts)
         result = {"processed": len(receipts), "draft_ids": receipts}
+        if drive_errors:
+            result["drive_errors"] = drive_errors
         if errors:
             result["github_errors"] = errors
         return result
@@ -437,13 +485,22 @@ def main():
                       "publish": lambda: site.publish(args.sha or ""), "report": site.report}[args.task]
             try:
                 result = action() or {}
-                ok = (args.task != "check" or all(v == "ok" for v in result.values())) and not result.get("github_errors")
+                ok = (args.task != "check" or all(v == "ok" for v in result.values())) and not result.get("github_errors") and not result.get("drive_errors")
                 if args.task in {"ingest", "publish", "report"}:
+                    try:
+                        site.record_job_result(args.task, result, ok)
+                    except Exception as error:
+                        result["telemetry_error"] = type(error).__name__
+                        ok = False
                     site.github_status(args.task, ok)
                 print(json.dumps({"site": site.name, "task": args.task, "result": result}))
                 return int(not ok)
-            except Exception:
+            except Exception as error:
                 if args.task in {"ingest", "publish", "report"}:
+                    try:
+                        site.record_job_result(args.task, {}, False, error)
+                    except Exception:
+                        pass
                     try:
                         site.github_status(args.task, False)
                     except Exception:
