@@ -77,7 +77,7 @@ def execute(home, enable=False):
     config = json.loads((site / "config" / "common-runtime.json").read_text(encoding="utf-8"))
     state = site / "common-runtime-state"
     runtime = site / "common-releases" / "current" / "site_runtime.py"
-    python = home / "automation-common" / "runtime" / "python" / "cpython-3.12-linux-x86_64-gnu" / "bin" / "python3.12"
+    python = site / "common-releases" / "current" / "venv" / "bin" / "python"
     results = []
     if config.get("mode") != "active":
         return {"status": "not_active", "count": len(approvals), "results": []}
@@ -130,7 +130,10 @@ if __name__ == "__main__":
     p.add_argument("--execute", action="store_true")
     a = p.parse_args()
     try:
-        print(json.dumps(execute(a.home, a.execute), ensure_ascii=False))
+        output = execute(a.home, a.execute)
+        print(json.dumps(output, ensure_ascii=False))
+        if a.execute and any(x.get("status") in ("publish_failed", "publish_disabled", "runtime_missing", "receipt_missing", "receipt_post_mismatch", "wordpress_post_mismatch", "not_draft") for x in output.get("results", [])):
+            sys.exit(1)
     except Exception as e:
         print(json.dumps({"status": "error", "type": type(e).__name__}))
         sys.exit(1)
