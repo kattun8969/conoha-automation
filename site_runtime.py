@@ -248,10 +248,15 @@ class Site:
         return receipts
 
     def github_intake_enabled(self):
-        return self.name == "trunkroom" and (self.config / "github-intake.token").exists()
+        return (self.name == "trunkroom" or "github_intake_repository" in self.settings) and (
+            self.config / "github-intake.token").exists()
 
     def github_inbox(self):
-        return GitHubInbox(self.config / "github-intake.token")
+        token_file = self.config / "github-intake.token"
+        if self.name == "trunkroom":
+            return GitHubInbox(token_file)
+        return GitHubInbox(token_file, self.settings["github_intake_repository"],
+                           f"{self.name}-intake", verify_private=True)
 
     def ingest_github(self, limit, target):
         inbox = self.github_inbox()
