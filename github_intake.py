@@ -11,8 +11,8 @@ from zipfile import ZipFile, ZipInfo
 
 INBOXES = {
     "trunkroom": ("trunkroom-growth", "trunkroom-intake"),
-    "mynewgear": ("mynewgear", "mynewgear-intake"),
-    "minna": ("slot-intelligence-demo", "minna-intake"),
+    "mynewgear": ("conoha-intake", "mynewgear-intake"),
+    "minna": ("conoha-intake", "minna-intake"),
 }
 PACKAGE_ID = r"[a-z0-9]+(?:-[a-z0-9]+)*"
 IMAGE = r"[A-Za-z0-9_-]+\.webp"
