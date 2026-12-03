@@ -1,4 +1,4 @@
-"""Read draft data from the private trunkroom intake branch."""
+"""Read draft data from a site-specific GitHub intake branch."""
 import base64
 import hashlib
 from html.parser import HTMLParser
@@ -9,8 +9,11 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zipfile import ZipFile, ZipInfo
 
 
-API = "https://api.github.com/repos/kattun8969/trunkroom-growth/git"
-BRANCH = "trunkroom-intake"
+INBOXES = {
+    "trunkroom": ("trunkroom-growth", "trunkroom-intake"),
+    "mynewgear": ("mynewgear", "mynewgear-intake"),
+    "minna": ("slot-intelligence-demo", "minna-intake"),
+}
 PACKAGE_ID = r"[a-z0-9]+(?:-[a-z0-9]+)*"
 IMAGE = r"[A-Za-z0-9_-]+\.webp"
 PATH = re.compile(rf"inbox/({PACKAGE_ID})/(article\.json|article\.html|{IMAGE}\.b64)")
@@ -42,7 +45,9 @@ class ArticleMarkup(HTMLParser):
 
 
 class GitHubInbox:
-    def __init__(self, token_file):
+    def __init__(self, token_file, site="trunkroom"):
+        repo, self.branch = INBOXES[site]
+        self.api = f"https://api.github.com/repos/kattun8969/{repo}/git"
         if token_file.is_symlink() or token_file.stat().st_mode & 0o077:
             raise ValueError("github_intake_token_permissions")
         self.token = token_file.read_text(encoding="ascii").strip()
@@ -51,7 +56,7 @@ class GitHubInbox:
         self.opener = build_opener(NoRedirect())
 
     def get(self, path, limit=4_000_000):
-        request = Request(API + path, headers={
+        request = Request(self.api + path, headers={
             "Accept": "application/vnd.github+json",
             "Authorization": "Bearer " + self.token,
             "X-GitHub-Api-Version": "2022-11-28",
@@ -69,7 +74,7 @@ class GitHubInbox:
         return value
 
     def packages(self):
-        commit = self.object_id(self.get(f"/ref/heads/{BRANCH}")["object"]["sha"])
+        commit = self.object_id(self.get(f"/ref/heads/{self.branch}")["object"]["sha"])
         root = self.object_id(self.get(f"/commits/{commit}")["tree"]["sha"])
         listing = self.get(f"/trees/{root}?recursive=1")
         if listing.get("truncated") is not False:
