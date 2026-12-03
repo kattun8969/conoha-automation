@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 
 from article_package import validate
 from github_intake import GitHubInbox, PACKAGE_ID
+from auto_publish import eligible, verify_public
 
 SITES = {
     "trunkroom": ("trunkroom-navi.click", "trunkroom-growth", "1eTPufzXXD1zWjr4DuKTjRmdYx9rzKiAg"),
@@ -309,20 +310,25 @@ class Site:
 
         receipts, errors = [], []
         attempts = 0
+        completed = 0
         for name, files in packages.items():
             marker = self.state / f"github-{inbox.fingerprint(files)}.json"
             if marker.is_file():
                 continue
-            if len(receipts) >= limit or attempts >= max(5, limit):
+            if completed >= limit or attempts >= max(5, limit):
                 break
             attempts += 1
             try:
                 package = inbox.ready_zip(files)
                 sha = digest(package)
+                auto = eligible(self.name, self.settings, name, package) if self.name == "minna" else False
                 if not (self.state / f"{sha}.json").is_file():
                     receipts.append(self.ingest_package(package, sha))
+                if auto:
+                    self.publish_final(sha)
                 atomic_json(marker, {"package_sha": sha})
-            except (ValueError, KeyError, TypeError, RuntimeError) as error:
+                completed += 1
+            except (ValueError, KeyError, TypeError, RuntimeError, OSError) as error:
                 # Record only the exception type and package ID. The article and
                 # response body can contain private inputs.
                 errors.append({"id": name, "error": type(error).__name__})
@@ -354,6 +360,24 @@ class Site:
         if errors:
             result["github_errors"] = errors
         return result
+
+    def publish_final(self, sha):
+        # A persisted draft receipt is written before publishing. On a retry,
+        # publish accepts the same already-published snapshot, never a new post.
+        receipt_path = self.state / f"{sha}.json"
+        receipt = json.loads(receipt_path.read_bytes())
+        result = self.wordpress("publish", {**receipt, "sha": sha, "domain": self.domain})
+        if (result.get("id") != receipt["id"] or result.get("status") != "publish"
+                or result.get("snapshot") != receipt["snapshot"]):
+            raise ValueError("invalid_publish_receipt")
+        verify_public(self.domain, result["url"], result["id"])
+        atomic_json(receipt_path, result)
+        self.store_row(sha, ["publish", result["id"]])
+        self.store_row("published:" + sha, [json.dumps({
+            "id": result["id"], "url": result["url"], "sha": sha,
+            "verified_at": datetime.now(ZoneInfo("Asia/Tokyo")).isoformat(timespec="seconds")
+        }, separators=(",", ":"))])
+        return result["id"]
 
     def publish(self, sha):
         if not self.settings.get("publish_enabled") or not re.fullmatch(r"[a-f0-9]{64}", sha):
