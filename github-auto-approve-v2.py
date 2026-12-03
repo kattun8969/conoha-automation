@@ -138,8 +138,8 @@ if __name__ == "__main__":
     except Exception as exc:
         tb = traceback.extract_tb(exc.__traceback__)
         safe_frames = [{"file": Path(f.filename).name, "line": f.lineno, "function": f.name}
-                       for f in tb if Path(f.filename).name in ("github-auto-approve.py", "github_intake.py")]
+                       for f in tb if Path(f.filename).name in ("github-auto-approve-v2.py", "github-auto-approve.py", "github_intake.py")]
         print(json.dumps({"site": p.site, "status": "error",
                           "reason": str(exc) if re.fullmatch("[a-z_]+", str(exc)) else type(exc).__name__,
-                          "where": safe_frames[-3:], "diagnostic_version": 2}, ensure_ascii=False))
+                          "where": safe_frames[-3:], "diagnostic_version": 3}, ensure_ascii=False))
         sys.exit(1)
