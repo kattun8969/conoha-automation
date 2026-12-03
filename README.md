@@ -1,6 +1,6 @@
 # ConoHa共通運用基盤
 
-既存の監視とステージ用の `health.sh`、`stage.sh`、`poll.sh` を維持する。`conoha-release.sh` を追加のランチャーとして使用する。最初は trunkroom のみを動かす。
+既存の監視とステージ用の `health.sh`、`stage.sh`、`poll.sh` を維持する。`conoha-release.sh` を追加のランチャーとして使用する。サイト別に承認したリリースと設定を使用する。
 
 ## 初回のトランクルーム入稿
 
@@ -60,6 +60,20 @@ launcher="$HOME/automation-common/bin/conoha-release.sh"
 ```
 
 `check` に `github_intake: ok` が出ればブランチを読み取れている。同じ入稿IDを再実行し、初回の投稿IDと専用タブの `draft`、再実行の0件を確認する。手動指定はその入稿IDだけを処理する。通常実行時は既存のバッチ枠でDriveを先に処理する。同じGitHub原稿は同じZIPハッシュになるため再登録されない。別のパッケージが既存slugを使った場合は既存投稿を保護するため `slug_conflict` になる。GitHub原稿のエラーはログの `github_errors` に入稿IDとエラー種別を出す。認証エラーも日次ログで確認する。
+
+## ギター・スロットのGitHub入稿（追加実装・実機検証前）
+
+同一形式の入稿パッケージを以下の固定ブランチで受け付ける。
+
+| site | repository | branch |
+|---|---|---|
+| trunkroom | kattun8969/trunkroom-growth | trunkroom-intake |
+| mynewgear | kattun8969/conoha-intake | mynewgear-intake |
+| minna | kattun8969/conoha-intake | minna-intake |
+
+各ブランチの `inbox/<入稿ID>/article.html`、画像の `<名前>.webp.b64` を先に配置し、整合する `article.json` を最後に配置する。マニフェストの site は対象サイトと一致させる。原稿の公開状態は draft 固定。入力ブランチには機密情報を置かない。ギター・スロットの入稿元は非公開 conoha-intake に限定する。トランクルームは実証済みの旧経路を維持する。
+
+各サイトの config/github-intake.token は権限600、対象リポジトリのContents Read-onlyのみ。既存github.token、github-report.tokenとは別ファイル。専用トークンがない場合は従来通りDriveのみ。トランクルームのブランチ・トークン・処理順は維持する。承認済みSHA適用後に check、対象ID指定の ingest、再実行、WP下書きと画像の読み戻しを確認するまで展開完了としない。cronとpublish_enabledは変更不要。
 
 ## 3サイトの運用
 

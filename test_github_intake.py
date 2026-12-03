@@ -16,6 +16,7 @@ class GitHubIntakeTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.inbox = GitHubInbox.__new__(GitHubInbox)
+        self.inbox.branch = "trunkroom-intake"
         self.blobs = {}
         self.inbox.get = Mock(side_effect=self.api)
         self.image = b"RIFF1234WEBP5678"
@@ -48,6 +49,35 @@ class GitHubIntakeTests(unittest.TestCase):
             ] + [{**self.files["article.html"], "path": "inbox/unready/article.html"}]}
         data = self.blobs[path.split("/")[-1]]
         return {"encoding": "base64", "content": base64.encodebytes(data).decode()}
+
+    def test_site_specific_routes_and_opt_in(self):
+        token = self.root / "github-intake.token"
+        token.write_text("a" * 40)
+        token.chmod(0o600)
+        for name, repo, branch in (
+            ("trunkroom", "trunkroom-growth", "trunkroom-intake"),
+            ("mynewgear", "conoha-intake", "mynewgear-intake"),
+            ("minna", "conoha-intake", "minna-intake"),
+        ):
+            with self.subTest(site=name):
+                site = Site.__new__(Site)
+                site.name = name
+                site.config = self.root
+                self.assertTrue(site.github_intake_enabled())
+                inbox = site.github_inbox()
+                self.assertEqual(inbox.api, f"https://api.github.com/repos/kattun8969/{repo}/git")
+                self.assertEqual(inbox.branch, branch)
+                inbox.get = Mock(side_effect=[
+                    {"object": {"sha": "1" * 40}},
+                    {"tree": {"sha": "2" * 40}},
+                    {"truncated": False, "tree": []},
+                ])
+                self.assertEqual(inbox.packages(), {})
+                self.assertEqual(inbox.get.call_args_list[0].args, (f"/ref/heads/{branch}",))
+        token.unlink()
+        self.assertFalse(site.github_intake_enabled())
+        with self.assertRaises(KeyError):
+            GitHubInbox(token, "unknown")
 
     def test_pinned_tree_blob_validation_and_deterministic_package(self):
         self.assertEqual(set(self.inbox.packages()), {"example"})
