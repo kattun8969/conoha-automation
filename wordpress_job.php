@@ -19,6 +19,48 @@ function conoha_snapshot($post) {
         $post->post_title, $post->post_name, $post->post_content, (int) get_post_thumbnail_id($post->ID)
     ]));
 }
+if ($mode === 'audit') {
+    $id = $input['id'] ?? 0;
+    if (!is_int($id) || $id < 1) conoha_fail('invalid_audit_id');
+    $post = get_post($id);
+    if (!$post || $post->post_type !== 'post' ||
+        !in_array($post->post_status, ['draft', 'publish'], true) ||
+        !current_user_can('edit_post', $id)) conoha_fail('audit_post_unavailable');
+    $thumbnail = (int) get_post_thumbnail_id($id);
+    $images = 0;
+    $missing_alt = 0;
+    $local_missing = 0;
+    $external = 0;
+    $unresolved = substr_count($post->post_content, 'asset://');
+    $parser = new WP_HTML_Tag_Processor($post->post_content);
+    while ($parser->next_tag('IMG')) {
+        $images++;
+        $src = $parser->get_attribute('src');
+        $alt = $parser->get_attribute('alt');
+        if (!is_string($alt) || trim($alt) === '') $missing_alt++;
+        if (!is_string($src) || $src === '') {
+            $local_missing++;
+            continue;
+        }
+        if (wp_parse_url($src, PHP_URL_HOST) !== $input['domain']) {
+            $external++;
+            continue;
+        }
+        $attachment = attachment_url_to_postid($src);
+        $file = $attachment ? get_attached_file($attachment) : false;
+        if (!$file || !is_file($file) || !is_readable($file)) $local_missing++;
+    }
+    $file = $thumbnail ? get_attached_file($thumbnail) : false;
+    $thumbnail_ok = $file && is_file($file) && is_readable($file);
+    conoha_reply([
+        'id' => $id, 'status' => $post->post_status,
+        'snapshot' => conoha_snapshot($post),
+        'image_count' => $images, 'missing_alt' => $missing_alt,
+        'local_image_unverified' => $local_missing, 'external_images' => $external,
+        'unresolved_assets' => $unresolved, 'thumbnail_file_ok' => (bool) $thumbnail_ok
+    ]);
+    return;
+}
 if ($mode === 'publish') {
     if (!current_user_can('publish_posts')) conoha_fail('publish_permission');
     $post = get_post((int) $input['id']);
