@@ -26,8 +26,8 @@ cp "$tmp/before" "$tmp/after"
 {
   printf '\n%s\n' "$begin"
   printf '4,34 * * * * /bin/bash "$HOME/automation-common/bin/conoha-release.sh" %s sync > "$HOME/automation-common/logs/common-%s-sync.log" 2>&1\n' "$site" "$site"
-  printf '12,42 * * * * /bin/bash "$HOME/automation-common/bin/conoha-release.sh" %s run ingest\n' "$site"
-  printf '22 3 * * * /bin/bash "$HOME/automation-common/bin/conoha-release.sh" %s run report\n' "$site"
+  printf '12,42 * * * * CONOHA_COMMON_CRON=1 /bin/bash "$HOME/automation-common/bin/conoha-release.sh" %s run ingest\n' "$site"
+  printf '22 3 * * * CONOHA_COMMON_CRON=1 /bin/bash "$HOME/automation-common/bin/conoha-release.sh" %s run report\n' "$site"
   printf '%s\n' "$end"
 } >> "$tmp/after"
 # Save a private backup of the exact existing crontab.

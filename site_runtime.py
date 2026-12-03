@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 
 from article_package import validate
 from github_intake import GitHubInbox, PACKAGE_ID
+from work_tracking import WorkTracker, WORK_COLUMNS, STATUSES, cron_health, error_code, now_jst
 
 SITES = {
     "trunkroom": ("trunkroom-navi.click", "trunkroom-growth", "1eTPufzXXD1zWjr4DuKTjRmdYx9rzKiAg"),
@@ -130,30 +131,39 @@ class Site:
     def tab(self):
         return "ConoHa v1 " + self.name
 
-    def init_sheet(self):
+    def init_sheet(self, *, tab=None, marker=None, columns=REPORT_COLUMNS):
+        tab = tab or self.tab
+        marker = marker or f"conoha-common:v1:{self.name}"
         # Only create a new tab. Existing tabs are verified by their ownership marker.
         metadata = self.google("sheets", f"{SHEETS}/{MANAGEMENT}?fields=sheets(properties(title))")
-        if self.tab not in {item["properties"]["title"] for item in metadata.get("sheets", [])}:
+        if tab not in {item["properties"]["title"] for item in metadata.get("sheets", [])}:
             sheet_id = 1 + randbelow(2_000_000_000)
-            marker = [[f"conoha-common:v1:{self.name}"], REPORT_COLUMNS]
+            headers = [[marker], columns]
             self.google("sheets", f"{SHEETS}/{MANAGEMENT}:batchUpdate", method="POST", payload={
                 "requests": [
-                    {"addSheet": {"properties": {"sheetId": sheet_id, "title": self.tab,
+                    {"addSheet": {"properties": {"sheetId": sheet_id, "title": tab,
                         "gridProperties": {"rowCount": 2000, "columnCount": 12}}}},
                     {"updateCells": {"start": {"sheetId": sheet_id, "rowIndex": 0, "columnIndex": 0},
                         "rows": [{"values": [{"userEnteredValue": {"stringValue": cell}} for cell in row]}
-                                 for row in marker], "fields": "userEnteredValue"}},
+                                 for row in headers], "fields": "userEnteredValue"}},
                 ]})
-        self.require_sheet()
+        if columns is REPORT_COLUMNS:
+            self.require_sheet()
+        else:
+            self.require_sheet(tab, marker, columns)
 
-    def require_sheet(self):
-        marker = self.sheets_values(self.tab, "A1:L2")
-        if marker != [[f"conoha-common:v1:{self.name}"], list(REPORT_COLUMNS)]:
+    def require_sheet(self, tab=None, marker=None, columns=REPORT_COLUMNS):
+        actual = self.sheets_values(tab or self.tab, "A1:L2")
+        if actual != [[marker or f"conoha-common:v1:{self.name}"], list(columns)]:
             raise ValueError("sheet_ownership_mismatch")
 
-    def store_row(self, key, values):
-        self.require_sheet()
-        rows = self.sheets_values(self.tab, "A3:A2000")
+    def store_row(self, key, values, *, tab=None, marker=None, columns=REPORT_COLUMNS):
+        if tab is None:
+            self.require_sheet()
+            tab = self.tab
+        else:
+            self.require_sheet(tab, marker, columns)
+        rows = self.sheets_values(tab, "A3:A2000")
         matching = [3 + i for i, row in enumerate(rows) if row == [key]]
         if len(matching) > 1:
             raise ValueError("duplicate_sheet_reference")
@@ -161,8 +171,8 @@ class Site:
         if number > 2000:
             raise ValueError("sheet_full")
         cells = f"A{number}:L{number}"
-        self.sheets_values(self.tab, cells, [[key, *values, *[""] * (11 - len(values))]])
-        readback = self.sheets_values(self.tab, cells)
+        self.sheets_values(tab, cells, [[key, *values, *[""] * (11 - len(values))]])
+        readback = self.sheets_values(tab, cells)
         expected = [key, *values]
         while expected[-1] == "":
             expected.pop()
@@ -220,31 +230,77 @@ class Site:
             result = self.wordpress("draft", {"directory": tmp, "sha": sha, "domain": self.domain})
         if result.get("status") != "draft" or type(result.get("id")) is not int or result["id"] < 1:
             raise ValueError("invalid_wordpress_draft_receipt")
+        result["image_count"] = len(doc["assets"])
         self.store_row(sha, [result["status"], result["id"]])
         atomic_json(self.state / f"{sha}.json", result)
         return result["id"]
 
+    def tracked_ingest(self, key, revision, source, fetch):
+        tracker = getattr(self, "tracker", None)
+        row = tracker.begin(key, revision, source, retry=self.retry_work) if tracker else None
+        if tracker and row is None:
+            return None
+        try:
+            data, sha = fetch()
+            receipt_path = self.state / f"{sha}.json"
+            post_id = None
+            if not receipt_path.is_file() or tracker is None:
+                post_id = self.ingest_package(data, sha)
+            if tracker:
+                tracker.receipt(row, json.loads(receipt_path.read_bytes()), "検証待ち")
+            return post_id
+        except Exception as error:
+            if tracker:
+                tracker.update(row, status="エラー", result="retry_limit" if row["revision_attempts"] >= 3 else "failed",
+                               error=error_code(error))
+            raise
+
     def ingest_drive(self, limit, expected_sha):
-        pending = []
+        pending = {}
+        errors = []
+        tracker = getattr(self, "tracker", None)
+        found = False
         for item in self.drive_files():
             if not item["name"].endswith(".ready.zip"):
                 continue
             sha = item.get("sha256Checksum", "")
             if expected_sha is not None and sha != expected_sha:
                 continue
-            if not re.fullmatch(r"[a-f0-9]{64}", sha) or not 0 < int(item.get("size", 0)) <= 7_000_000:
-                raise ValueError("drive_package_metadata")
-            if expected_sha is not None or not (self.state / f"{sha}.json").is_file():
-                pending.append((sha, item["id"]))
-        if expected_sha is not None and not pending:
+            size = str(item.get("size", ""))
+            if not re.fullmatch(r"[a-f0-9]{64}", sha) or not re.fullmatch(r"[0-9]{1,7}", size) or not 0 < int(size) <= 7_000_000:
+                if not tracker:
+                    raise ValueError("drive_package_metadata")
+                errors.append({"error": "drive_package_metadata"})
+                continue
+            found = True
+            if tracker and tracker.load(sha).get("revision_attempts", 0) >= 3 and not self.retry_work:
+                continue
+            if (expected_sha is not None and not tracker) or not (self.state / f"{sha}.json").is_file():
+                pending[sha] = item["id"]
+        if expected_sha is not None and not found:
             raise ValueError("expected_drive_package_missing")
         receipts = []
-        for sha, file_id in list(dict(pending).items())[:limit]:
-            data = self.google("drive", f"{DRIVE}/files/{quote(file_id, safe='')}?alt=media&supportsAllDrives=true",
-                               binary=True, max_bytes=7_000_000)
-            if digest(data) != sha:
-                raise ValueError("drive_package_changed")
-            receipts.append(self.ingest_package(data, sha))
+        for sha, file_id in list(pending.items())[:max(limit, 5) if tracker else limit]:
+            if len(receipts) >= limit:
+                break
+
+            def fetch():
+                data = self.google("drive", f"{DRIVE}/files/{quote(file_id, safe='')}?alt=media&supportsAllDrives=true",
+                                   binary=True, max_bytes=7_000_000)
+                if digest(data) != sha:
+                    raise ValueError("drive_package_changed")
+                return data, sha
+
+            try:
+                post_id = self.tracked_ingest(sha, sha, "drive", fetch)
+                if post_id is not None:
+                    receipts.append(post_id)
+            except Exception as error:
+                if not tracker:
+                    raise
+                errors.append({"id": sha, "error": error_code(error)})
+        if tracker:
+            self.drive_errors = errors
         return receipts
 
     def github_intake_enabled(self):
@@ -269,19 +325,38 @@ class Site:
         receipts, errors = [], []
         attempts = 0
         for name, files in packages.items():
-            marker = self.state / f"github-{inbox.fingerprint(files)}.json"
+            revision = inbox.fingerprint(files)
+            marker = self.state / f"github-{revision}.json"
             if marker.is_file():
                 continue
             if len(receipts) >= limit or attempts >= max(5, limit):
                 break
+            tracker = getattr(self, "tracker", None)
+            if tracker:
+                row = tracker.load(name)
+                if row.get("revision") == revision and row.get("revision_attempts", 0) >= 3 and not self.retry_work:
+                    continue
             attempts += 1
             try:
+                if tracker:
+                    def fetch():
+                        package = inbox.ready_zip(files)
+                        return package, digest(package)
+                    post_id = self.tracked_ingest(name, revision, "github", fetch)
+                    if post_id is not None:
+                        receipts.append(post_id)
+                    continue
                 package = inbox.ready_zip(files)
                 sha = digest(package)
                 if not (self.state / f"{sha}.json").is_file():
                     receipts.append(self.ingest_package(package, sha))
                 atomic_json(marker, {"package_sha": sha})
-            except (ValueError, KeyError, TypeError, RuntimeError) as error:
+            except Exception as error:
+                if tracker:
+                    errors.append({"id": name, "error": error_code(error)})
+                    continue
+                if not isinstance(error, (ValueError, KeyError, TypeError, RuntimeError)):
+                    raise
                 # Record only the exception type and package ID. The article and
                 # response body can contain private inputs.
                 errors.append({"id": name, "error": type(error).__name__})
@@ -301,15 +376,30 @@ class Site:
                 or not re.fullmatch(PACKAGE_ID, github_inbox_id) or not self.github_intake_enabled()):
             raise ValueError("invalid_or_disabled_github_intake")
 
-        receipts = [] if github_inbox_id else self.ingest_drive(limit, expected_sha)
+        self.drive_errors = []
+        tracker = getattr(self, "tracker", None)
+        try:
+            receipts = [] if github_inbox_id else self.ingest_drive(limit, expected_sha)
+        except Exception as error:
+            if not tracker or expected_sha:
+                raise
+            self.drive_errors = [{"error": error_code(error)}]
+            receipts = []
         errors = []
         remaining = limit - len(receipts)
         if expected_sha is None and remaining and self.github_intake_enabled():
-            github_receipts, errors = self.ingest_github(remaining, github_inbox_id)
-            receipts.extend(github_receipts)
+            try:
+                github_receipts, errors = self.ingest_github(remaining, github_inbox_id)
+                receipts.extend(github_receipts)
+            except Exception as error:
+                if not tracker or github_inbox_id:
+                    raise
+                errors = [{"error": error_code(error)}]
         result = {"processed": len(receipts), "draft_ids": receipts}
         if errors:
             result["github_errors"] = errors
+        if getattr(self, "drive_errors", None):
+            result["drive_errors"] = self.drive_errors
         return result
 
     def publish(self, sha):
@@ -318,8 +408,15 @@ class Site:
         self.require_sheet()
         receipt = json.loads((self.state / f"{sha}.json").read_bytes())
         result = self.wordpress("publish", {**receipt, "sha": sha, "domain": self.domain})
+        if "image_count" in receipt:
+            result["image_count"] = receipt["image_count"]
         self.store_row(sha, [result["status"], result["id"]])
         atomic_json(self.state / f"{sha}.json", result)
+        if getattr(self, "tracker", None):
+            for path in self.tracker.folder.glob("*.json"):
+                row = self.tracker.load(path.stem)
+                if row.get("wp_id") == result["id"] and row.get("wp_status") == "draft":
+                    self.tracker.receipt(row, result, "検証待ち")
         return {"published": 1}
 
     def gsc(self, start, end):
@@ -415,14 +512,21 @@ def main():
     os.umask(0o077)
     p = argparse.ArgumentParser()
     p.add_argument("site", choices=SITES)
-    p.add_argument("task", choices=("check", "init-sheet", "ingest", "publish", "report"))
+    p.add_argument("task", choices=("check", "init-sheet", "ingest", "publish", "report", "init-work", "work-status", "work-read"))
     p.add_argument("--sha")
+    p.add_argument("--work-id")
+    p.add_argument("--status", choices=STATUSES)
+    p.add_argument("--retry-work", action="store_true")
     sources = p.add_mutually_exclusive_group()
     sources.add_argument("--expect-package-sha")
     sources.add_argument("--github-inbox-id")
     args = p.parse_args()
     if args.github_inbox_id is not None and args.task != "ingest":
         p.error("--github-inbox-id requires ingest")
+    if args.retry_work and not (args.task == "ingest" and (args.expect_package_sha or args.github_inbox_id)):
+        p.error("--retry-work requires a targeted ingest")
+    if args.task == "work-status" and (not args.work_id or not args.status):
+        p.error("work-status requires --work-id and --status")
     try:
         site = Site(Path.home(), args.site)
         base = site.home / "automation-common"
@@ -431,10 +535,40 @@ def main():
         with (locks / "jobs.lock").open("a") as existing, (site.state / "run.lock").open("a") as site_lock:
             fcntl.flock(existing, fcntl.LOCK_EX)
             fcntl.flock(site_lock, fcntl.LOCK_EX)
+            tracking = site.settings.get("work_tracking") is True
+            cron = tracking and os.environ.get("CONOHA_COMMON_CRON") == "1" and args.task in {"ingest", "report"}
+            if tracking or args.task in {"init-work", "work-status", "work-read"}:
+                site.tracker = WorkTracker(site, atomic_json)
+            site.retry_work = args.retry_work
+            if args.task == "init-work":
+                site.init_sheet(tab=site.tracker.tab, marker=site.tracker.marker, columns=WORK_COLUMNS)
+                site.tracker.flush()
+                return 0
+            if args.task == "work-read":
+                site.require_sheet(site.tracker.tab, site.tracker.marker, WORK_COLUMNS)
+                values = site.sheets_values(site.tracker.tab, "A3:L2000")
+                print(json.dumps({"site": site.name, "columns": WORK_COLUMNS, "rows": values, "cron_health": cron_health(values)}, ensure_ascii=False))
+                return 0
+            if args.task == "work-status":
+                site.require_sheet(site.tracker.tab, site.tracker.marker, WORK_COLUMNS)
+                if args.work_id.startswith("cron:"):
+                    raise ValueError("reserved_work_id")
+                row = site.tracker.load(args.work_id)
+                site.tracker.update(row, status=args.status, source=row.get("source", "manual"))
+                return int(not row["synced"])
+            if tracking and args.task in {"ingest", "report", "publish"}:
+                site.tracker.flush()
+            heartbeat = None
+            if cron:
+                heartbeat = site.tracker.load(f"cron:{args.task}")
+                site.tracker.update(heartbeat, status="実行中", last_attempt_jst=now_jst(),
+                                    attempts=heartbeat["attempts"] + 1, source="cron", result="", error="")
             if args.task in {"ingest", "report", "publish"}:
                 allowed = {"off": (), "monitor": ("report",), "active": ("report", "ingest", "publish")}
                 if ((base / "PAUSE").exists() or (base / f"PAUSE-{site.domain}").exists()
                         or args.task not in allowed[site.settings.get("mode", "off")]):
+                    if heartbeat:
+                        site.tracker.update(heartbeat, status="ユーザー操作待ち", result="paused")
                     print(json.dumps({"status": "paused", "site": site.name, "task": args.task}))
                     return int(args.expect_package_sha is not None or args.github_inbox_id is not None)
             action = {"check": site.check, "init-sheet": site.init_sheet,
@@ -442,12 +576,19 @@ def main():
                       "publish": lambda: site.publish(args.sha or ""), "report": site.report}[args.task]
             try:
                 result = action() or {}
-                ok = (args.task != "check" or all(v == "ok" for v in result.values())) and not result.get("github_errors")
+                ok = (args.task != "check" or all(v == "ok" for v in result.values())) and not (result.get("github_errors") or result.get("drive_errors"))
                 if args.task in {"ingest", "publish", "report"}:
                     site.github_status(args.task, ok)
+                if heartbeat:
+                    errors = result.get("drive_errors", []) + result.get("github_errors", [])
+                    status = "完了" if ok else "一部完了" if result.get("processed") else "エラー"
+                    site.tracker.update(heartbeat, status=status, result=json.dumps(result, ensure_ascii=False),
+                                        error=errors[0]["error"] if errors else "")
                 print(json.dumps({"site": site.name, "task": args.task, "result": result}))
                 return int(not ok)
-            except Exception:
+            except Exception as error:
+                if heartbeat:
+                    site.tracker.update(heartbeat, status="エラー", result="failed", error=error_code(error))
                 if args.task in {"ingest", "publish", "report"}:
                     try:
                         site.github_status(args.task, False)

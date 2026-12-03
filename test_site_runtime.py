@@ -27,6 +27,28 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(doc["featured_image"], "cover.webp")
         self.assertIn("asset://cover.webp", (directory / "article.html").read_text())
 
+    def test_pack_rewrites_relative_image_and_preserves_remote_image(self):
+        self.html.write_text(
+            '<img src="./cover.webp"><img src="https://example.com/remote.webp">',
+            encoding="utf-8",
+        )
+        output = self.root / "relative.ready.zip"
+        pack("trunkroom", "relative", "記事", self.html, self.root, None, output)
+        directory = self.root / "relative"
+        directory.mkdir()
+        unpack(output.read_bytes(), directory)
+        self.assertEqual(
+            (directory / "article.html").read_text(encoding="utf-8"),
+            '<img src="asset://cover.webp"><img src="https://example.com/remote.webp">',
+        )
+
+    def test_pack_does_not_leave_zip_when_relative_image_is_missing(self):
+        self.html.write_text('<img src="missing.webp">', encoding="utf-8")
+        output = self.root / "missing.ready.zip"
+        with self.assertRaisesRegex(ValueError, "missing_or_oversized_asset: missing.webp"):
+            pack("trunkroom", "missing", "記事", self.html, self.root, None, output)
+        self.assertFalse(output.exists())
+
     def test_archive_cannot_escape_inbox(self):
         with zipfile.ZipFile(self.output, "a") as archive:
             archive.writestr("../unexpected", "content")
