@@ -31,7 +31,8 @@ if ($mode === 'publish') {
         $id = wp_update_post(['ID' => $post->ID, 'post_status' => 'publish'], true);
         if (is_wp_error($id)) conoha_fail('publish_failed');
     }
-    if (get_post_status($post->ID) !== 'publish') conoha_fail('publish_unverified');
+    $saved = get_post($post->ID);
+    if (!$saved || $saved->post_status !== 'publish' || !hash_equals($input['snapshot'], conoha_snapshot($saved))) conoha_fail('publish_unverified');
     conoha_reply(['id' => $post->ID, 'snapshot' => $input['snapshot'], 'status' => 'publish', 'url' => get_permalink($post->ID)]);
     return;
 }
