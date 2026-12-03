@@ -110,7 +110,7 @@ class GitHubIntakeTests(unittest.TestCase):
         site.require_sheet = Mock()
         site.ingest_drive = Mock(return_value=([], []))
         site.wordpress = Mock(return_value={"status": "draft", "id": 123, "snapshot": "verified"})
-        site.store_row = Mock(side_effect=[RuntimeError(), None])
+        site.store_row = Mock(side_effect=[RuntimeError(), None, None])
 
         self.assertEqual(site.ingest(github_inbox_id="example")["processed"], 0)
         self.assertEqual(site.ingest(github_inbox_id="example"), {"processed": 1, "draft_ids": [123]})
