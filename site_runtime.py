@@ -311,7 +311,14 @@ class Site:
         receipts, errors = [], []
         attempts = 0
         completed = 0
-        for name, files in packages.items():
+        # New packages first, failed fingerprints last. A bad old package
+        # cannot permanently occupy every slot before fresh submissions.
+        def failure_path(files):
+            return self.state / f"github-failed-{inbox.fingerprint(files)}.json"
+
+        ordered = sorted(packages.items(), key=lambda item:
+                         failure_path(item[1]).stat().st_mtime if failure_path(item[1]).exists() else 0)
+        for name, files in ordered:
             marker = self.state / f"github-{inbox.fingerprint(files)}.json"
             if marker.is_file():
                 continue
@@ -327,6 +334,7 @@ class Site:
                 if auto:
                     self.publish_final(sha)
                 atomic_json(marker, {"package_sha": sha})
+                failure_path(files).unlink(missing_ok=True)
                 completed += 1
             except (ValueError, KeyError, TypeError, RuntimeError, OSError) as error:
                 # Record only the exception type and package ID. The article and
@@ -334,6 +342,17 @@ class Site:
                 errors.append({"id": name, "error": type(error).__name__})
                 if isinstance(error, RuntimeError) and error.args == ("slug_conflict",):
                     errors[-1]["error"] = "slug_conflict"
+                elif isinstance(error, ValueError) and re.fullmatch(r"[a-z_]+", str(error)):
+                    errors[-1]["error"] = str(error)
+                elif isinstance(error, HTTPError):
+                    errors[-1]["error"] = "http_" + str(error.code)
+                failure = {**errors[-1], "at": datetime.now(ZoneInfo("Asia/Tokyo")).isoformat(timespec="seconds")}
+                atomic_json(failure_path(files), failure)
+                try:
+                    self.store_row("github-error:" + name, [json.dumps(failure, separators=(",", ":"))])
+                except Exception:
+                    # Keep the local receipt even if the Sheets API is unavailable.
+                    pass
         return receipts, errors
 
     def ingest(self, expected_sha=None, github_inbox_id=None):
@@ -364,6 +383,8 @@ class Site:
     def publish_final(self, sha):
         # A persisted draft receipt is written before publishing. On a retry,
         # publish accepts the same already-published snapshot, never a new post.
+        if self.name != "minna" or self.settings.get("publish_enabled") is not True:
+            raise ValueError("auto_publish_disabled")
         receipt_path = self.state / f"{sha}.json"
         receipt = json.loads(receipt_path.read_bytes())
         result = self.wordpress("publish", {**receipt, "sha": sha, "domain": self.domain})
