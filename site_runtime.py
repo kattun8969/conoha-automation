@@ -294,10 +294,10 @@ class Site:
         return receipts, errors
 
     def github_intake_enabled(self):
-        return self.name == "trunkroom" and (self.config / "github-intake.token").exists()
+        return (self.config / "github-intake.token").exists()
 
     def github_inbox(self):
-        return GitHubInbox(self.config / "github-intake.token")
+        return GitHubInbox(self.config / "github-intake.token", self.name)
 
     def ingest_github(self, limit, target):
         inbox = self.github_inbox()
