@@ -1,4 +1,4 @@
-"""Read draft data from the private trunkroom intake branch."""
+"""Read draft data from a private intake branch."""
 import base64
 import hashlib
 from html.parser import HTMLParser
@@ -9,7 +9,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zipfile import ZipFile, ZipInfo
 
 
-API = "https://api.github.com/repos/kattun8969/trunkroom-growth/git"
+API = "https://api.github.com/repos"
 BRANCH = "trunkroom-intake"
 PACKAGE_ID = r"[a-z0-9]+(?:-[a-z0-9]+)*"
 IMAGE = r"[A-Za-z0-9_-]+\.webp"
@@ -42,7 +42,12 @@ class ArticleMarkup(HTMLParser):
 
 
 class GitHubInbox:
-    def __init__(self, token_file):
+    def __init__(self, token_file, repo="trunkroom-growth", branch=BRANCH, *, verify_private=False):
+        if not isinstance(repo, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}", repo):
+            raise ValueError("invalid_github_intake_repository")
+        self.repository_url = f"{API}/kattun8969/{repo}"
+        self.branch = branch
+        self.verify_private = verify_private
         if token_file.is_symlink() or token_file.stat().st_mode & 0o077:
             raise ValueError("github_intake_token_permissions")
         self.token = token_file.read_text(encoding="ascii").strip()
@@ -51,7 +56,10 @@ class GitHubInbox:
         self.opener = build_opener(NoRedirect())
 
     def get(self, path, limit=4_000_000):
-        request = Request(API + path, headers={
+        return self.request(self.repository_url + "/git" + path, limit)
+
+    def request(self, url, limit):
+        request = Request(url, headers={
             "Accept": "application/vnd.github+json",
             "Authorization": "Bearer " + self.token,
             "X-GitHub-Api-Version": "2022-11-28",
@@ -69,7 +77,9 @@ class GitHubInbox:
         return value
 
     def packages(self):
-        commit = self.object_id(self.get(f"/ref/heads/{BRANCH}")["object"]["sha"])
+        if self.verify_private and self.request(self.repository_url, 65_536).get("visibility") != "private":
+            raise ValueError("github_intake_repository_not_private")
+        commit = self.object_id(self.get(f"/ref/heads/{self.branch}")["object"]["sha"])
         root = self.object_id(self.get(f"/commits/{commit}")["tree"]["sha"])
         listing = self.get(f"/trees/{root}?recursive=1")
         if listing.get("truncated") is not False:
