@@ -8,6 +8,7 @@ the immutable ZIP SHA used by the ConoHa receipt.
 """
 import argparse
 import hashlib
+import inspect
 import json
 import os
 from pathlib import Path
@@ -68,7 +69,17 @@ def run(site, execute, home):
     from github_intake import GitHubInbox
     if not (root / "config/github-intake.token").is_file():
         raise ValueError("github_intake_not_configured")
-    inbox = GitHubInbox(root / "config/github-intake.token", site)
+    # Older trunkroom installs have GitHubInbox(token_file) while newer
+    # multi-site releases accept GitHubInbox(token_file, site). Keep the
+    # active ingest runtime unchanged, and adapt only the approval reader.
+    parameters = inspect.signature(GitHubInbox).parameters
+    token_file = root / "config/github-intake.token"
+    if "site" in parameters:
+        inbox = GitHubInbox(token_file, site)
+    elif site == "trunkroom":
+        inbox = GitHubInbox(token_file)
+    else:
+        raise RuntimeError("github_inbox_site_argument_not_supported")
     listing = inbox.packages()
     approved_path = root / "config/publish-approvals.json"
     doc = read_private_approvals(approved_path)
