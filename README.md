@@ -71,3 +71,26 @@ launcher="$HOME/automation-common/bin/conoha-release.sh"
 - 集計は、最新4日分を避けた28日を日本時間の日付で選び、GSC確定値とGA4のホスト名別集計を1行に記録する。GA4収益とASP確定収益は別列。任意の非公開 `finance-jpy.csv` に `date,confirmed_revenue_jpy,cost_jpy` を入れると期間合計を表示する。ASPからの自動取得はこの処理に含まれない。
 - GitHub運用報告を有効にするには `github_reports:true` とサイトリポジトリの `report_commit` に完全なコミットSHAを指定する。専用トークンのCommit statuses書き込み権限が必要。報告はサイト・処理名・成功／失敗のみ。
 - `run` の日次ログは30日より古いものを整理する。固定名の同期ログは実行ごとに上書きする。障害時はサイトを停止し、ログと下書きIDを照合してから再開する。公開記事と既存cronに対する自動復旧操作は行わない。
+
+## まいにゅーぎあー・みんなの期待値の初回GitHub入稿
+
+| サイトキー | WordPress | 非公開入稿リポジトリ内のブランチ |
+| --- | --- | --- |
+| mynewgear | mynewgear.cyou | mynewgear-intake |
+| minna | kajiplus.info | minna-intake |
+
+未公開原稿の保管には、所有者 kattun8969 の非公開リポジトリを使う。2サイトで同じ入稿先を使う場合もブランチは分ける。各サイトの `config/common-runtime.json` に `github_intake_repository` を追加し、所有者を除いたリポジトリ名を設定する。各サイトの `config/github-intake.token` に対象リポジトリの Contents 読み取り用トークンを権限600で置く。初回は `publish_enabled: false` と `batch_limit: 1` を指定する。
+
+各ブランチの `inbox/rollout-smoke-test/` に対応するテスト原稿（`article.json`、`article.html`、`cover.webp.b64`）を配置する。マニフェストの `site` は表のサイトキー、`status` は `draft` とする。各サイトの `common-release.sha` にレビュー済みのコミットを設定する。
+
+```bash
+launcher="$HOME/automation-common/bin/conoha-release.sh"
+site=mynewgear # 2サイト目は minna
+"$launcher" "$site" sync &&
+"$launcher" "$site" run check &&
+"$launcher" "$site" run init-sheet &&
+"$launcher" "$site" run ingest --github-inbox-id rollout-smoke-test &&
+"$launcher" "$site" run ingest --github-inbox-id rollout-smoke-test
+```
+
+初回テスト時のモードは `active`。接続確認で `github_intake: ok`、初回入稿で `processed: 1`、再実行で `processed: 0` を確認する。投稿IDが管理シートと一致し、WordPressの下書きプレビューで本文・本文画像・アイキャッチが表示されることを確認してから、そのサイトの定期実行を登録する。
