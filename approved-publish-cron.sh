@@ -15,4 +15,7 @@ mkdir -p "$base/locks" "$base/logs"
 exec 9>"$base/locks/approved-publish-$site.lock"
 flock -n 9 || exit 0
 day=$(TZ=Asia/Tokyo date +%F)
+# A GitHub manifest with publication.mode=auto and review=passed grants
+# approval only after the immutable ingested receipt matches the WP draft.
+"$py" "$base/bin/github-auto-approve.py" "$site" --execute >>"$base/logs/common-$site-publish-$day.log" 2>&1
 "$py" "$gate" "$site" --execute >>"$base/logs/common-$site-publish-$day.log" 2>&1
