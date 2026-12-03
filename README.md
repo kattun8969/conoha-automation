@@ -85,3 +85,6 @@ launcher="$HOME/automation-common/bin/conoha-release.sh"
 - 集計は、最新4日分を避けた28日を日本時間の日付で選び、GSC確定値とGA4のホスト名別集計を1行に記録する。GA4収益とASP確定収益は別列。任意の非公開 `finance-jpy.csv` に `date,confirmed_revenue_jpy,cost_jpy` を入れると期間合計を表示する。ASPからの自動取得はこの処理に含まれない。
 - GitHub運用報告を有効にするには `github_reports:true` とサイトリポジトリの `report_commit` に完全なコミットSHAを指定する。専用トークンのCommit statuses書き込み権限が必要。報告はサイト・処理名・成功／失敗のみ。
 - `run` の日次ログは30日より古いものを整理する。固定名の同期ログは実行ごとに上書きする。障害時はサイトを停止し、ログと下書きIDを照合してから再開する。公開記事と既存cronに対する自動復旧操作は行わない。
+
+## みんなの期待値：先行自動公開（開発版）
+既存ingest cronを再利用する。非公開conoha-intakeのminna-intakeブランチのみ、完成稿のパッケージIDを release- で開始し、article.json に boolean の auto_publish:true を追加。status は draft のまま。これは①の完成稿の識別であり②の承認ではない。テスト・非公開・プレビューは従来のdraftのみ。サイト設定 publish_enabled が true の場合だけ公開。導入前機種の既存掲載条件と根拠確認は制作側で遵守する。公開後はWPの同一snapshot、HTTP 200・HTML内の投稿IDを検証し、Sheets published:<sha> にID/URL/hash/日時を記録。HTTP照合失敗時は公開済みでも未確認として扱い、同じ投稿IDで再検証する。新規記事を優先し、失敗はローカルとSheetsに記録。既存記事更新、画像のHTTP確認、ブラウザ表示検証は別機能。既存2サイトの公開設定は変更しない。
