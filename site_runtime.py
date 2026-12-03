@@ -169,6 +169,31 @@ class Site:
         if len(readback) != 1 or readback[0] != expected:
             raise ValueError("sheet_readback_mismatch")
 
+    def record_job_result(self, task, result, ok, failure=None):
+        """Overwrite only a dedicated latest-run row in the owned site tab."""
+        if task not in {"ingest", "report", "publish"}:
+            raise ValueError("invalid_job_receipt_task")
+        receipt = {"at": datetime.now(ZoneInfo("Asia/Tokyo")).isoformat(timespec="seconds"),
+                   "status": "ok" if ok else "error"}
+        for field in ("processed", "periods", "published"):
+            value = result.get(field)
+            if type(value) is int and value >= 0:
+                receipt[field] = value
+        ids = result.get("draft_ids", [])
+        if isinstance(ids, list) and all(type(i) is int and i > 0 for i in ids):
+            if ids:
+                receipt["draft_ids"] = ids
+        for field in ("drive_errors", "github_errors"):
+            value = result.get(field)
+            if isinstance(value, list) and value:
+                receipt[field] = len(value)
+        if failure:
+            # No exception message, paths, credentials, or source article data.
+            receipt["error_type"] = type(failure).__name__
+            if isinstance(failure, HTTPError):
+                receipt["http_code"] = failure.code
+        self.store_row("job:" + task, [json.dumps(receipt, ensure_ascii=True, separators=(",", ":"))])
+
     def drive_files(self):
         page = None
         for _ in range(100):
@@ -462,11 +487,20 @@ def main():
                 result = action() or {}
                 ok = (args.task != "check" or all(v == "ok" for v in result.values())) and not result.get("github_errors") and not result.get("drive_errors")
                 if args.task in {"ingest", "publish", "report"}:
+                    try:
+                        site.record_job_result(args.task, result, ok)
+                    except Exception as error:
+                        result["telemetry_error"] = type(error).__name__
+                        ok = False
                     site.github_status(args.task, ok)
                 print(json.dumps({"site": site.name, "task": args.task, "result": result}))
                 return int(not ok)
-            except Exception:
+            except Exception as error:
                 if args.task in {"ingest", "publish", "report"}:
+                    try:
+                        site.record_job_result(args.task, {}, False, error)
+                    except Exception:
+                        pass
                     try:
                         site.github_status(args.task, False)
                     except Exception:
