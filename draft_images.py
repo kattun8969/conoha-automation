@@ -26,7 +26,7 @@ def validate_manifest(doc):
         raise ValueError("invalid_image_assets")
     names = set()
     for item in assets:
-        if not isinstance(item, dict) or set(item) - {"filename", "sha256", "link", "replace_src"}:
+        if not isinstance(item, dict) or set(item) - {"filename", "sha256", "link", "replace_src", "replace_alt"}:
             raise ValueError("invalid_image_asset")
         name, sha = item.get("filename"), item.get("sha256")
         if (not isinstance(name, str) or name not in NAMES or name in names
@@ -34,20 +34,31 @@ def validate_manifest(doc):
             raise ValueError("invalid_image_asset")
         names.add(name)
         if name == "cover.webp":
-            if "link" in item or "replace_src" in item:
+            if "link" in item or "replace_src" in item or "replace_alt" in item:
                 raise ValueError("cover_is_featured_only")
             continue
         link = item.get("link")
-        if not isinstance(link, str) or not re.fullmatch(
-                r"https://(?:www\.)?japantrunkroom\.com/[A-Za-z0-9/_-]+/?", link):
+        if not isinstance(link, str) or not re.fullmatch(r"https://[a-z0-9.-]+/[A-Za-z0-9/_-]+/?", link):
             raise ValueError("invalid_image_link")
-        path = urlsplit(link).path.rstrip("/")
-        pattern = r"/b-[0-9]+$" if name.endswith("-card.webp") else r"/[^/]+-st$"
-        if not re.search(pattern, path):
+        url = urlsplit(link)
+        host = url.hostname.removeprefix("www.")
+        if name.endswith("-card.webp"):
+            paths = {
+                "japantrunkroom.com": r"(?:/[^/]+)*/b-[0-9]+/?",
+                "kase3535.com": r"/[a-z0-9-]+/[a-z0-9-]+/[0-9]+/?",
+                "hello-storage.com": r"/[a-z0-9-]+/[a-z0-9-]+/detail/[0-9]+/?",
+                "spalab-chintai.uk-corp.co.jp": r"/detail/[0-9]+/?",
+            }
+        else:
+            paths = {"japantrunkroom.com": r"(?:/[^/]+)*/[^/]+-st/?"}
+        if host not in paths or not re.fullmatch(paths[host], url.path):
             raise ValueError("invalid_image_link_role")
         if "replace_src" in item and (not isinstance(item["replace_src"], str)
                 or not re.fullmatch(r"https://trunkroom-navi\.click/wp-content/uploads/[A-Za-z0-9/._%-]+", item["replace_src"])):
             raise ValueError("invalid_image_replace_src")
+        if "replace_alt" in item and ("replace_src" not in item or not isinstance(item["replace_alt"], str)
+                or len(item["replace_alt"]) > 300):
+            raise ValueError("invalid_image_replace_alt")
     return names
 
 

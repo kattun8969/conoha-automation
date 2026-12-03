@@ -28,6 +28,7 @@ function conoha_image_slot($body, $asset, $media) {
         $body_image = new WP_HTML_Tag_Processor($inner);
         if (!$body_image->next_tag('IMG')) conoha_fail('image_slot_missing');
         $asset['replace_src'] = $body_image->get_attribute('src');
+        unset($asset['replace_alt']);
         $updated = conoha_legacy_image($inner, $asset, $media, $open, $close, true);
         return substr_replace($body, $updated, $start, strlen($old));
     }
@@ -54,7 +55,8 @@ function conoha_legacy_image($body, $asset, $media, $open, $close, $managed) {
             $src = $html->get_attribute('src');
             if (!is_string($src)) continue;
             if (isset($asset['replace_src'])) {
-                if ($src !== $asset['replace_src']) continue;
+                if ($src !== $asset['replace_src'] || (isset($asset['replace_alt'])
+                    && $html->get_attribute('alt') !== $asset['replace_alt'])) continue;
             } elseif (!in_array($src, [$asset['filename'], './' . $asset['filename'],
                                          'images/' . $asset['filename'], './images/' . $asset['filename']], true)) {
                 continue;
@@ -91,7 +93,7 @@ function conoha_legacy_image($body, $asset, $media, $open, $close, $managed) {
             $src = (new WP_HTML_Tag_Processor($existing));
             $src->next_tag('IMG');
             if ($href !== $src->get_attribute('src')
-                && !preg_match('~^https://(?:www\.)?japantrunkroom\.com/[A-Za-z0-9/_-]+/?$~D', (string) $href)) {
+                && !preg_match('~^https://(?:www\.)?(?:japantrunkroom\.com/[A-Za-z0-9/_-]+|kase3535\.com/[a-z0-9-]+/[a-z0-9-]+/[0-9]+|hello-storage\.com/[a-z0-9-]+/[a-z0-9-]+/detail/[0-9]+|spalab-chintai\.uk-corp\.co\.jp/detail/[0-9]+)/?$~D', (string) $href)) {
                 conoha_fail('existing_image_link_conflict');
             }
             $existing_link->set_attribute('href', $asset['link']);

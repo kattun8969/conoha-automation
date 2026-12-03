@@ -125,7 +125,7 @@ GitHubで指示を出すときは `wp-317` などの作業IDを指示に書き�
 
 Drive用には同じディレクトリにWebP素材を置いて `python3 draft_images.py article.json hasune-images.ready.zip` を実行する。パッカーがSHA256を入れたマニフェストと画像だけをZIPに格納する。GitHub用には `article.json` の各素材に `sha256` を入れ、各WebPを `cover.webp.b64` のようにBase64のテキストとして置く。画像は1枚500,000バイト以下。本文ファイルは含めない。
 
-本文用4種の素材には `link` が必要。 `position.webp` と `station-map.webp` は該当駅の JapanTrunkRoom 一覧、カード2種は各店舗詳細URLを指定する。既存画像のURLがハッシュ名になっている場合は、現在のWordPressメディアURLを `replace_src` に指定する。ASPリンクに含まれる画像は自動差し替えを停止する。
+本文用4種の素材には `link` が必要。 `position.webp` と `station-map.webp` は該当駅の JapanTrunkRoom 一覧、カード2種は JapanTrunkRoom または蓮根原稿で使われている公式サイト（加瀬・ハローストレージ・スペラボ）の店舗詳細URLを指定する。既存画像のURLがハッシュ名になっている場合は、現在のWordPressメディアURLを `replace_src` に指定する。同じURLの画像が複数ある場合は、現在のaltを `replace_alt` に指定して一意に絞る。ASPリンクに含まれる画像は自動差し替えを停止する。
 
 ### 蓮根駅の初回確認
 
