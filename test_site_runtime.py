@@ -81,6 +81,46 @@ class RuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "expected_drive_package_missing"):
             site.ingest("b" * 64)
 
+    def test_invalid_drive_inputs_do_not_block_valid_package(self):
+        site = Site.__new__(Site)
+        site.name = "trunkroom"
+        site.config = self.root
+        site.state = self.root
+        site.settings = {"batch_limit": 1}
+        valid = self.output.read_bytes()
+        invalid = b"not a zip"
+        bad_sha, good_sha = digest(invalid), digest(valid)
+        site.drive_files = Mock(return_value=[
+            {"name": "bad-meta.ready.zip", "size": 0, "id": "metadata"},
+            {"name": "bad-zip.ready.zip", "size": len(invalid), "id": "bad", "sha256Checksum": bad_sha},
+            {"name": "valid.ready.zip", "size": len(valid), "id": "valid", "sha256Checksum": good_sha},
+        ])
+        site.require_sheet = Mock()
+        site.google = Mock(side_effect=[invalid, valid])
+        site.ingest_package = Mock(return_value=123)
+        result = site.ingest()
+        self.assertEqual(result["draft_ids"], [123])
+        self.assertEqual(len(result["drive_errors"]), 2)
+        site.ingest_package.assert_called_once_with(valid, good_sha)
+
+    def test_targeted_bad_drive_input_still_fails(self):
+        site = Site.__new__(Site)
+        site.name = "trunkroom"
+        site.config = self.root
+        site.state = self.root
+        site.settings = {}
+        data = b"bad zip"
+        sha = digest(data)
+        site.drive_files = Mock(return_value=[
+            {"name": "bad.ready.zip", "size": len(data), "id": "bad", "sha256Checksum": sha},
+        ])
+        site.require_sheet = Mock()
+        site.google = Mock(return_value=data)
+        site.ingest_package = Mock()
+        with self.assertRaises(zipfile.BadZipFile):
+            site.ingest(sha)
+        site.ingest_package.assert_not_called()
+
     def test_sheet_reuses_key_and_does_not_write_without_marker(self):
         site = Site.__new__(Site)
         site.name = "trunkroom"
