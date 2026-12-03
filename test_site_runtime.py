@@ -121,6 +121,32 @@ class RuntimeTests(unittest.TestCase):
             site.ingest(sha)
         site.ingest_package.assert_not_called()
 
+    def test_job_result_records_only_safe_summary(self):
+        site = Site.__new__(Site)
+        site.store_row = Mock()
+        site.record_job_result("ingest", {"processed": 1, "draft_ids": [123],
+                               "drive_errors": [{"error": "private details"}],
+                               "unrecognized": "private token"}, False)
+        key, values = site.store_row.call_args.args
+        import json
+        receipt = json.loads(values[0])
+        self.assertEqual(key, "job:ingest")
+        self.assertEqual(receipt["status"], "error")
+        self.assertEqual(receipt["processed"], 1)
+        self.assertEqual(receipt["draft_ids"], [123])
+        self.assertEqual(receipt["drive_errors"], 1)
+        self.assertNotIn("private", values[0])
+        self.assertTrue(receipt["at"].endswith("+09:00"))
+
+    def test_job_failure_does_not_include_exception_message(self):
+        site = Site.__new__(Site)
+        site.store_row = Mock()
+        site.record_job_result("report", {}, False, RuntimeError("secret"))
+        key, values = site.store_row.call_args.args
+        self.assertEqual(key, "job:report")
+        self.assertIn("RuntimeError", values[0])
+        self.assertNotIn("secret", values[0])
+
     def test_sheet_reuses_key_and_does_not_write_without_marker(self):
         site = Site.__new__(Site)
         site.name = "trunkroom"
