@@ -71,3 +71,36 @@ launcher="$HOME/automation-common/bin/conoha-release.sh"
 - 集計は、最新4日分を避けた28日を日本時間の日付で選び、GSC確定値とGA4のホスト名別集計を1行に記録する。GA4収益とASP確定収益は別列。任意の非公開 `finance-jpy.csv` に `date,confirmed_revenue_jpy,cost_jpy` を入れると期間合計を表示する。ASPからの自動取得はこの処理に含まれない。
 - GitHub運用報告を有効にするには `github_reports:true` とサイトリポジトリの `report_commit` に完全なコミットSHAを指定する。専用トークンのCommit statuses書き込み権限が必要。報告はサイト・処理名・成功／失敗のみ。
 - `run` の日次ログは30日より古いものを整理する。固定名の同期ログは実行ごとに上書きする。障害時はサイトを停止し、ログと下書きIDを照合してから再開する。公開記事と既存cronに対する自動復旧操作は行わない。
+## トランクルームの画像のみ入稿（Issue #52）
+
+通常チャットで作る原稿には、画像をあとから入れる箇所に `<!-- conoha-image:position -->`、`<!-- conoha-image:station-map -->`、`<!-- conoha-image:minimum-card -->`、`<!-- conoha-image:recommended-card -->` を必要な分だけ置く。既存下書きは同名の相対画像、またはマニフェストに指定した現在の `replace_src` で置換できる。参照が重複する場合や該当箇所がない場合は、対象箇所を確認してから再入稿する。アイキャッチは `cover.webp` を指定した場合だけ更新する。
+
+画像の格納先は承認済み記事と同じDrive入稿フォルダ、または非公開の `trunkroom-intake` の `inbox/<作業ID>/`。画像用の `article.json` は以下の形式。投稿IDまたはslugを一方だけ指定し、変更する画像だけを含める。
+
+```json
+{
+  "schema": 1,
+  "kind": "draft-images",
+  "site": "trunkroom",
+  "post_id": 2618,
+  "assets": [{"filename": "cover.webp"}]
+}
+```
+
+Drive用には同じディレクトリにWebP素材を置いて `python3 draft_images.py article.json hasune-images.ready.zip` を実行する。パッカーがSHA256を入れたマニフェストと画像だけをZIPに格納する。GitHub用には `article.json` の各素材に `sha256` を入れ、各WebPを `cover.webp.b64` のようにBase64のテキストとして置く。画像は1枚500,000バイト以下。本文ファイルは含めない。
+
+本文用4種の素材には `link` が必要。 `position.webp` と `station-map.webp` は該当駅の JapanTrunkRoom 一覧、カード2種は JapanTrunkRoom または蓮根原稿で使われている公式サイト（加瀬・ハローストレージ・スペラボ）の店舗詳細URLを指定する。既存画像のURLがハッシュ名になっている場合は、現在のWordPressメディアURLを `replace_src` に指定する。同じURLの画像が複数ある場合は、現在のaltを `replace_alt` に指定して一意に絞る。ASPリンクに含まれる画像は自動差し替えを停止する。
+
+### 蓮根駅の初回確認
+
+レビュー済みリリースをトランクルームだけに反映したあと、以下で下書きの画像と現在のアイキャッチIDを確認する。
+
+```bash
+launcher="$HOME/automation-common/bin/conoha-release.sh"
+"$launcher" trunkroom run inspect-images --post-id 2618
+tail -n 2 "$HOME/automation-common/logs/common-trunkroom-$(TZ=Asia/Tokyo date +%F).log"
+```
+
+既存の `common-runtime.json` に `"draft_images_enabled": true` を追加した状態で、初回は承認済みZIPのSHAを指定して `run ingest --expect-package-sha <ZIPのSHA256>`、または承認済みGitHub作業IDを指定して `run ingest --github-inbox-id <作業ID>` を実行する。結果が投稿ID 2618で、同じ入力を再実行すると0件になることを確認する。通常運用では既存の入稿cronが同じ処理を実行する。管理シートは従来の下書きIDを保持し、ローカルの入稿レシートに役割別の画像ID・URLとアイキャッチIDを記録する。
+
+画像の変更で元の下書きの承認済みスナップショットが変わるため、画像差し替え後の公開は確認後に既存の編集フローで承認する。

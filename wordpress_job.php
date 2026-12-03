@@ -11,6 +11,11 @@ if ($mode === 'check') {
     conoha_reply(['status' => 'ok']);
     return;
 }
+if ($mode === 'inspect-images') {
+    require __DIR__ . '/wordpress_draft_images.php';
+    conoha_inspect_images((int) $input['id']);
+    return;
+}
 if (!current_user_can('edit_posts') || !current_user_can('upload_files') || !current_user_can('unfiltered_html')) {
     conoha_fail('wordpress_user_capability');
 }
@@ -35,6 +40,50 @@ if ($mode === 'publish') {
     conoha_reply(['id' => $post->ID, 'snapshot' => $input['snapshot'], 'status' => 'publish']);
     return;
 }
+function conoha_media($assets, $dir, $domain, $existing) {
+    global $wpdb;
+    require_once ABSPATH . 'wp-admin/includes/media.php';
+    require_once ABSPATH . 'wp-admin/includes/file.php';
+    require_once ABSPATH . 'wp-admin/includes/image.php';
+    $media = [];
+    foreach ($assets as $asset) {
+        $file = $asset['filename'];
+        $id = 0;
+        $media_slug = 'conoha-' . $asset['sha256'];
+        $matches = $wpdb->get_col($wpdb->prepare(
+            "SELECT ID FROM {$wpdb->posts} WHERE post_type = 'attachment' AND post_name = %s LIMIT 2", $media_slug
+        ));
+        if ($wpdb->last_error || count($matches) > 1) conoha_fail('media_lookup_failed');
+        if ($matches) {
+            $id = (int) $matches[0];
+            $path = wp_get_original_image_path($id) ?: get_attached_file($id);
+            if (!$path || !is_file($path) || hash_file('sha256', $path) !== $asset['sha256']) {
+                conoha_fail('media_conflict');
+            }
+        } elseif ($existing) {
+            conoha_fail('existing_draft_media_missing');
+        } else {
+            $tmp = wp_tempnam($file);
+            if (!$tmp || !copy($dir . '/' . $file, $tmp)) conoha_fail('media_copy_failed');
+            try {
+                $id = media_handle_sideload(['name' => $media_slug . '.webp', 'tmp_name' => $tmp], 0,
+                    null, ['post_name' => $media_slug]);
+            } finally {
+                if (file_exists($tmp)) unlink($tmp);
+            }
+            if (is_wp_error($id)) conoha_fail('media_import_failed');
+        }
+        $url = wp_get_attachment_url($id);
+        if (!$url || wp_parse_url($url, PHP_URL_HOST) !== $domain) conoha_fail('invalid_media_url');
+        $media[$file] = ['id' => $id, 'url' => esc_url_raw($url)];
+    }
+    return $media;
+}
+if ($mode === 'draft-images') {
+    require __DIR__ . '/wordpress_draft_images.php';
+    conoha_draft_images($input);
+    return;
+}
 if ($mode !== 'draft') conoha_fail('unknown_job');
 $dir = $input['directory'];
 $manifest = json_decode(file_get_contents($dir . '/article.json'), true, 32, JSON_THROW_ON_ERROR);
@@ -51,41 +100,7 @@ if ($existing && ($existing->post_type !== 'post' || $existing->post_status !== 
     || get_post_meta($existing->ID, '_conoha_package_sha', true) !== $input['sha'])) {
     conoha_fail('slug_conflict');
 }
-require_once ABSPATH . 'wp-admin/includes/media.php';
-require_once ABSPATH . 'wp-admin/includes/file.php';
-require_once ABSPATH . 'wp-admin/includes/image.php';
-$media = [];
-foreach ($manifest['assets'] as $asset) {
-    $file = $asset['filename'];
-    $id = 0;
-    $media_slug = 'conoha-' . $asset['sha256'];
-    $matches = $wpdb->get_col($wpdb->prepare(
-        "SELECT ID FROM {$wpdb->posts} WHERE post_type = 'attachment' AND post_name = %s LIMIT 2", $media_slug
-    ));
-    if ($wpdb->last_error || count($matches) > 1) conoha_fail('media_lookup_failed');
-    if ($matches) {
-        $id = (int) $matches[0];
-        $path = get_attached_file($id);
-        if (!$path || !is_file($path) || hash_file('sha256', $path) !== $asset['sha256']) {
-            conoha_fail('media_conflict');
-        }
-    } elseif ($existing) {
-        conoha_fail('existing_draft_media_missing');
-    } else {
-        $tmp = wp_tempnam($file);
-        if (!$tmp || !copy($dir . '/' . $file, $tmp)) conoha_fail('media_copy_failed');
-        try {
-            $id = media_handle_sideload(['name' => $media_slug . '.webp', 'tmp_name' => $tmp], 0,
-                null, ['post_name' => $media_slug]);
-        } finally {
-            if (file_exists($tmp)) unlink($tmp);
-        }
-        if (is_wp_error($id)) conoha_fail('media_import_failed');
-    }
-    $url = wp_get_attachment_url($id);
-    if (!$url || wp_parse_url($url, PHP_URL_HOST) !== $input['domain']) conoha_fail('invalid_media_url');
-    $media[$file] = ['id' => $id, 'url' => esc_url_raw($url)];
-}
+$media = conoha_media($manifest['assets'], $dir, $input['domain'], $existing);
 $body = preg_replace_callback('~asset://([a-zA-Z0-9_-]+\.webp)~', function ($match) use ($media) {
     if (!isset($media[$match[1]])) conoha_fail('missing_media_reference');
     return $media[$match[1]]['url'];

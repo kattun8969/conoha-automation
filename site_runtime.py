@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 
 from article_package import validate
 from github_intake import GitHubInbox, PACKAGE_ID
+from draft_images import KIND, validate_files, validate_manifest
 
 SITES = {
     "trunkroom": ("trunkroom-navi.click", "trunkroom-growth", "1eTPufzXXD1zWjr4DuKTjRmdYx9rzKiAg"),
@@ -75,14 +76,25 @@ def unpack(data, target):
         members = archive.infolist()
         names = [m.filename for m in members]
         if (len(names) != len(set(names)) or len(names) > 14
-                or not {"article.json", "article.html"} <= set(names)
+                or "article.json" not in names
                 or any(not re.fullmatch(r"(?:article\.(?:html|json)|[a-zA-Z0-9_-]+\.webp)", m.filename)
                        or m.file_size > 500_000 or m.is_dir() for m in members)):
+            raise ValueError("invalid_zip_entries")
+        if archive.getinfo("article.json").file_size > 65_536:
+            raise ValueError("manifest_too_large")
+        doc = json.loads(archive.read("article.json"))
+        if isinstance(doc, dict) and doc.get("kind") == KIND:
+            if set(names) != validate_manifest(doc) | {"article.json"}:
+                raise ValueError("invalid_image_zip_entries")
+            for member in members:
+                (target / member.filename).write_bytes(archive.read(member))
+            validate_files(doc, target)
+            return doc
+        if "article.html" not in names:
             raise ValueError("invalid_zip_entries")
         for member in members:
             (target / member.filename).write_bytes(archive.read(member))
     validate(target)
-    doc = json.loads((target / "article.json").read_bytes())
     assets = {asset["filename"] for asset in doc["assets"]}
     if not assets <= set(names) or set(names) != assets | {"article.json", "article.html"}:
         raise ValueError("invalid_zip_manifest")
@@ -242,7 +254,19 @@ class Site:
             doc = unpack(data, Path(tmp))
             if doc.get("site") != self.name:
                 raise ValueError("package_site_mismatch")
-            result = self.wordpress("draft", {"directory": tmp, "sha": sha, "domain": self.domain})
+            images_only = doc.get("kind") == KIND
+            if images_only and self.settings.get("draft_images_enabled") is not True:
+                raise ValueError("draft_images_disabled")
+            if images_only and (self.state / f"{sha}.json").is_file():
+                return None
+            result = self.wordpress("draft-images" if images_only else "draft",
+                                    {"directory": tmp, "sha": sha, "domain": self.domain})
+            if images_only:
+                if (doc.get("post_id", result.get("id")) != result.get("id")
+                        or set(result.get("images", {})) != {asset["filename"] for asset in doc["assets"]}):
+                    raise ValueError("invalid_wordpress_image_receipt")
+                result["kind"] = KIND
+                result["image_count"] = len(doc["assets"])
         if result.get("status") != "draft" or type(result.get("id")) is not int or result["id"] < 1:
             raise ValueError("invalid_wordpress_draft_receipt")
         self.store_row(sha, [result["status"], result["id"]])
@@ -290,7 +314,9 @@ class Site:
                     raise
                 errors.append({"sha": sha, "error": type(error).__name__})
                 continue
-            receipts.append(self.ingest_package(data, sha))
+            post_id = self.ingest_package(data, sha)
+            if post_id is not None:
+                receipts.append(post_id)
         return receipts, errors
 
     def github_intake_enabled(self):
@@ -320,7 +346,9 @@ class Site:
                 package = inbox.ready_zip(files)
                 sha = digest(package)
                 if not (self.state / f"{sha}.json").is_file():
-                    receipts.append(self.ingest_package(package, sha))
+                    post_id = self.ingest_package(package, sha)
+                    if post_id is not None:
+                        receipts.append(post_id)
                 atomic_json(marker, {"package_sha": sha})
             except (ValueError, KeyError, TypeError, RuntimeError) as error:
                 # Record only the exception type and package ID. The article and
@@ -360,6 +388,8 @@ class Site:
             raise ValueError("publish_not_enabled")
         self.require_sheet()
         receipt = json.loads((self.state / f"{sha}.json").read_bytes())
+        if receipt.get("kind") == KIND:
+            raise ValueError("image_package_not_publishable")
         result = self.wordpress("publish", {**receipt, "sha": sha, "domain": self.domain})
         self.store_row(sha, [result["status"], result["id"]])
         atomic_json(self.state / f"{sha}.json", result)
@@ -458,8 +488,9 @@ def main():
     os.umask(0o077)
     p = argparse.ArgumentParser()
     p.add_argument("site", choices=SITES)
-    p.add_argument("task", choices=("check", "init-sheet", "ingest", "publish", "report"))
+    p.add_argument("task", choices=("check", "init-sheet", "ingest", "publish", "report", "inspect-images"))
     p.add_argument("--sha")
+    p.add_argument("--post-id", type=int)
     sources = p.add_mutually_exclusive_group()
     sources.add_argument("--expect-package-sha")
     sources.add_argument("--github-inbox-id")
@@ -468,6 +499,12 @@ def main():
         p.error("--github-inbox-id requires ingest")
     try:
         site = Site(Path.home(), args.site)
+        if args.task == "inspect-images":
+            if site.name != "trunkroom" or not args.post_id or args.post_id < 1:
+                raise ValueError("invalid_image_target")
+            print(json.dumps(site.wordpress("inspect-images", {"id": args.post_id, "domain": site.domain}),
+                             ensure_ascii=False))
+            return 0
         base = site.home / "automation-common"
         locks = base / "locks"
         locks.mkdir(mode=0o700, exist_ok=True)
