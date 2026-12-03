@@ -15,6 +15,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import traceback
 
 SITES = {"trunkroom": "trunkroom-navi.click", "minna": "kajiplus.info", "mynewgear": "mynewgear.cyou"}
 SAFE_SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -133,6 +134,10 @@ if __name__ == "__main__":
                                    "wordpress_mismatch", "approval_conflict") for item in result["results"]):
             sys.exit(1)
     except Exception as exc:
+        tb = traceback.extract_tb(exc.__traceback__)
+        safe_frames = [{"file": Path(f.filename).name, "line": f.lineno, "function": f.name}
+                       for f in tb if Path(f.filename).name in ("github-auto-approve.py", "github_intake.py")]
         print(json.dumps({"site": p.site, "status": "error",
-                          "reason": str(exc) if re.fullmatch("[a-z_]+", str(exc)) else type(exc).__name__}))
+                          "reason": str(exc) if re.fullmatch("[a-z_]+", str(exc)) else type(exc).__name__,
+                          "where": safe_frames[-3:]}, ensure_ascii=False))
         sys.exit(1)
