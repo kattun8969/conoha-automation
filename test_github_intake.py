@@ -16,6 +16,8 @@ class GitHubIntakeTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.inbox = GitHubInbox.__new__(GitHubInbox)
+        self.inbox.branch = "trunkroom-intake"
+        self.inbox.verify_private = False
         self.blobs = {}
         self.inbox.get = Mock(side_effect=self.api)
         self.image = b"RIFF1234WEBP5678"
@@ -92,6 +94,33 @@ class GitHubIntakeTests(unittest.TestCase):
         sha = site.wordpress.call_args.args[1]["sha"]
         self.assertEqual(site.store_row.call_args.args, (sha, ["draft", 123]))
         self.assertTrue((self.root / f"{sha}.json").is_file())
+
+    def test_additional_sites_require_explicit_private_intake(self):
+        token = self.root / "github-intake.token"
+        token.write_text("test_token_" * 3)
+        token.chmod(0o600)
+        for name in ("mynewgear", "minna"):
+            with self.subTest(site=name):
+                site = Site.__new__(Site)
+                site.name = name
+                site.config = self.root
+                site.settings = {}
+                self.assertFalse(site.github_intake_enabled())
+                site.settings["github_intake_repository"] = f"{name}-drafts"
+                self.assertTrue(site.github_intake_enabled())
+                inbox = site.github_inbox()
+                self.assertEqual(inbox.branch, f"{name}-intake")
+                self.assertTrue(inbox.repository_url.endswith(f"/kattun8969/{name}-drafts"))
+                inbox.request = Mock(return_value={"visibility": "public"})
+                inbox.get = Mock(side_effect=AssertionError("must refuse before reading branch"))
+                with self.assertRaisesRegex(ValueError, "github_intake_repository_not_private"):
+                    inbox.packages()
+                inbox.get.assert_not_called()
+                inbox.request.return_value = {"visibility": "private"}
+                inbox.get.side_effect = lambda path: self.api(
+                    path.replace(f"{name}-intake", "trunkroom-intake"))
+                self.assertEqual(set(inbox.packages()), {"example"})
+                inbox.get.assert_any_call(f"/ref/heads/{name}-intake")
 
     def test_drive_runs_without_github_access_and_takes_batch_priority(self):
         site = Site.__new__(Site)
