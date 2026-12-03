@@ -16,4 +16,5 @@ exec 9>"$base/locks/mynewgear-publish-gate.lock"
 flock -n 9 || exit 0
 day=$(TZ=Asia/Tokyo date +%F)
 # Avoid logging article content or credentials. Gate emits statuses, IDs, and SHA prefixes only.
+"$py" "$base/bin/github-auto-approve.py" mynewgear --execute >> "$logdir/mynewgear-publish-$day.log" 2>&1
 "$py" "$pub" --execute >> "$logdir/mynewgear-publish-$day.log" 2>&1
