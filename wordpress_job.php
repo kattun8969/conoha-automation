@@ -32,7 +32,7 @@ if ($mode === 'publish') {
         if (is_wp_error($id)) conoha_fail('publish_failed');
     }
     if (get_post_status($post->ID) !== 'publish') conoha_fail('publish_unverified');
-    conoha_reply(['id' => $post->ID, 'snapshot' => $input['snapshot'], 'status' => 'publish']);
+    conoha_reply(['id' => $post->ID, 'snapshot' => $input['snapshot'], 'status' => 'publish', 'url' => get_permalink($post->ID)]);
     return;
 }
 if ($mode !== 'draft') conoha_fail('unknown_job');
