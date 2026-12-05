@@ -17,8 +17,10 @@ import zipfile
 from zoneinfo import ZoneInfo
 
 from article_package import validate
+from work_tracking import WorkTracker
 from github_intake import GitHubInbox, PACKAGE_ID
 from auto_publish import eligible, verify_public
+from report_period import report_period
 
 SITES = {
     "trunkroom": ("trunkroom-navi.click", "trunkroom-growth", "1eTPufzXXD1zWjr4DuKTjRmdYx9rzKiAg"),
@@ -152,9 +154,13 @@ class Site:
         if marker != [[f"conoha-common:v1:{self.name}"], list(REPORT_COLUMNS)]:
             raise ValueError("sheet_ownership_mismatch")
 
-    def store_row(self, key, values):
-        self.require_sheet()
-        rows = self.sheets_values(self.tab, "A3:A2000")
+    def store_row(self, key, values, *, tab=None, marker=None, columns=None):
+        if tab is None:
+            self.require_sheet()
+            tab = self.tab
+        elif self.sheets_values(tab, "A1:L2") != [[marker], list(columns)]:
+            raise ValueError("sheet_ownership_mismatch")
+        rows = self.sheets_values(tab, "A3:A2000")
         matching = [3 + i for i, row in enumerate(rows) if row == [key]]
         if len(matching) > 1:
             raise ValueError("duplicate_sheet_reference")
@@ -162,8 +168,8 @@ class Site:
         if number > 2000:
             raise ValueError("sheet_full")
         cells = f"A{number}:L{number}"
-        self.sheets_values(self.tab, cells, [[key, *values, *[""] * (11 - len(values))]])
-        readback = self.sheets_values(self.tab, cells)
+        self.sheets_values(tab, cells, [[key, *values, *[""] * (11 - len(values))]])
+        readback = self.sheets_values(tab, cells)
         expected = [key, *values]
         while expected[-1] == "":
             expected.pop()
@@ -193,6 +199,9 @@ class Site:
             receipt["error_type"] = type(failure).__name__
             if isinstance(failure, HTTPError):
                 receipt["http_code"] = failure.code
+        revision = Path(__file__).resolve().parent.name
+        if re.fullmatch(r"[0-9a-f]{40}", revision):
+            receipt["release"] = revision
         self.store_row("job:" + task, [json.dumps(receipt, ensure_ascii=True, separators=(",", ":"))])
 
     def drive_files(self):
@@ -309,6 +318,8 @@ class Site:
             packages = {target: packages[target]}
 
         receipts, errors = [], []
+        tracker = WorkTracker(self, atomic_json)
+        tracker.flush()
         attempts = 0
         completed = 0
         # New packages first, failed fingerprints last. A bad old package
@@ -322,9 +333,18 @@ class Site:
             marker = self.state / f"github-{inbox.fingerprint(files)}.json"
             if marker.is_file():
                 continue
+            failed = failure_path(files)
+            previous = json.loads(failed.read_bytes()) if failed.is_file() else {}
+            if previous.get("quarantined") and target is None:
+                continue
             if completed >= limit or attempts >= max(5, limit):
                 break
             attempts += 1
+            fingerprint = inbox.fingerprint(files)
+            row = tracker.load(name)
+            tracker.update(row, status="実行中", source="github", revision=fingerprint,
+                           last_attempt_jst=datetime.now(ZoneInfo("Asia/Tokyo")).isoformat(timespec="seconds"),
+                           attempts=row["attempts"] + 1, error="", result="")
             try:
                 package = inbox.ready_zip(files)
                 sha = digest(package)
@@ -333,8 +353,10 @@ class Site:
                     receipts.append(self.ingest_package(package, sha))
                 if auto:
                     self.publish_final(sha)
+                verified = json.loads((self.state / f"{sha}.json").read_bytes())
+                tracker.receipt(row, verified, "完了" if verified["status"] == "publish" else "検証待ち")
                 atomic_json(marker, {"package_sha": sha})
-                failure_path(files).unlink(missing_ok=True)
+                failed.unlink(missing_ok=True)
                 completed += 1
             except (ValueError, KeyError, TypeError, RuntimeError, OSError) as error:
                 # Record only the exception type and package ID. The article and
@@ -346,8 +368,14 @@ class Site:
                     errors[-1]["error"] = str(error)
                 elif isinstance(error, HTTPError):
                     errors[-1]["error"] = "http_" + str(error.code)
-                failure = {**errors[-1], "at": datetime.now(ZoneInfo("Asia/Tokyo")).isoformat(timespec="seconds")}
-                atomic_json(failure_path(files), failure)
+                attempt = previous.get("attempts", 0) + 1
+                # A known target collision cannot clear by retrying the same input.
+                quarantined = errors[-1]["error"] == "slug_conflict" or attempt >= 3
+                failure = {**errors[-1], "at": datetime.now(ZoneInfo("Asia/Tokyo")).isoformat(timespec="seconds"),
+                           "attempts": attempt, "quarantined": quarantined,
+                           "next": "review_package_and_target" if quarantined else "retry_automatically"}
+                atomic_json(failed, failure)
+                tracker.update(row, status="エラー", error=failure["error"], result=failure["next"])
                 try:
                     self.store_row("github-error:" + name, [json.dumps(failure, separators=(",", ":"))])
                 except Exception:
@@ -451,16 +479,15 @@ class Site:
                 daily[day] = values
         return [sum(int(v[i]) for day, v in daily.items() if start <= day <= end) for i in range(2)]
 
-    def report(self):
-        end = datetime.now(ZoneInfo("Asia/Tokyo")).date() - timedelta(days=4)
-        start = (end - timedelta(days=27)).isoformat()
-        end = end.isoformat()
+    def report(self, period="rolling", start=None, end=None):
+        cutoff = datetime.now(ZoneInfo("Asia/Tokyo")).date() - timedelta(days=4)
+        key, start, end = report_period(period, start, end, cutoff)
         gsc = self.gsc(start, end)
         ga, currency = self.ga4(start, end)
-        self.store_row(f"metrics:{end}", ["ok", "", start, end,
+        self.store_row(key, ["ok", "", start, end,
             *([sum(row[key] for row in gsc) for key in ("clicks", "impressions")] if gsc else ["", ""]),
             *ga, currency, *self.finances(start, end)])
-        return {"periods": 1}
+        return {"periods": 1, "from": start, "through": end, "period": period}
 
     def check(self):
         yesterday = (datetime.now(ZoneInfo("Asia/Tokyo")).date() - timedelta(days=7)).isoformat()
@@ -508,7 +535,18 @@ def main():
     sources = p.add_mutually_exclusive_group()
     sources.add_argument("--expect-package-sha")
     sources.add_argument("--github-inbox-id")
+    p.add_argument("--period", choices=("weekly", "monthly"))
+    p.add_argument("--start")
+    p.add_argument("--end")
     args = p.parse_args()
+    if args.period or args.start is not None or args.end is not None:
+        if args.task != "report":
+            p.error("period and dates require report")
+        if args.period and (args.start is not None or args.end is not None):
+            p.error("--period cannot be combined with --start or --end")
+        if (args.start is None) != (args.end is None):
+            p.error("--start and --end must be provided together")
+    period = args.period or ("custom" if args.start is not None else "rolling")
     if args.github_inbox_id is not None and args.task != "ingest":
         p.error("--github-inbox-id requires ingest")
     try:
@@ -527,11 +565,11 @@ def main():
                     return int(args.expect_package_sha is not None or args.github_inbox_id is not None)
             action = {"check": site.check, "init-sheet": site.init_sheet,
                       "ingest": lambda: site.ingest(args.expect_package_sha, args.github_inbox_id),
-                      "publish": lambda: site.publish(args.sha or ""), "report": site.report}[args.task]
+                      "publish": lambda: site.publish(args.sha or ""), "report": lambda: site.report(period, args.start, args.end)}[args.task]
             try:
                 result = action() or {}
                 ok = (args.task != "check" or all(v == "ok" for v in result.values())) and not result.get("github_errors") and not result.get("drive_errors")
-                if args.task in {"ingest", "publish", "report"}:
+                if args.task in {"ingest", "publish"} or (args.task == "report" and period == "rolling"):
                     try:
                         site.record_job_result(args.task, result, ok)
                     except Exception as error:
@@ -541,7 +579,7 @@ def main():
                 print(json.dumps({"site": site.name, "task": args.task, "result": result}))
                 return int(not ok)
             except Exception as error:
-                if args.task in {"ingest", "publish", "report"}:
+                if args.task in {"ingest", "publish"} or (args.task == "report" and period == "rolling"):
                     try:
                         site.record_job_result(args.task, {}, False, error)
                     except Exception:

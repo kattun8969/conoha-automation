@@ -110,7 +110,12 @@ class GitHubIntakeTests(unittest.TestCase):
         site.require_sheet = Mock()
         site.ingest_drive = Mock(return_value=([], []))
         site.wordpress = Mock(return_value={"status": "draft", "id": 123, "snapshot": "verified"})
-        site.store_row = Mock(side_effect=[RuntimeError(), None, None])
+        def store(key, values, **kwargs):
+            if len(key) == 64 and fail_first:
+                fail_first.pop()
+                raise RuntimeError()
+        fail_first = [True]
+        site.store_row = Mock(side_effect=store)
 
         self.assertEqual(site.ingest(github_inbox_id="example")["processed"], 0)
         self.assertEqual(site.ingest(github_inbox_id="example"), {"processed": 1, "draft_ids": [123]})
@@ -120,8 +125,26 @@ class GitHubIntakeTests(unittest.TestCase):
                          site.wordpress.call_args_list[1].args[1]["sha"])
         site.ingest_drive.assert_called_once_with(1, None)
         sha = site.wordpress.call_args.args[1]["sha"]
-        self.assertEqual(site.store_row.call_args.args, (sha, ["draft", 123]))
+        site.store_row.assert_any_call(sha, ["draft", 123])
+        work = json.loads((self.root / "work/example.json").read_bytes())
+        self.assertEqual((work["wp_id"], work["attempts"], work["status"]), (123, 2, "検証待ち"))
         self.assertTrue((self.root / f"{sha}.json").is_file())
+
+    def test_conflicting_slug_is_quarantined_until_explicit_retry(self):
+        site = Site.__new__(Site)
+        site.name = "trunkroom"
+        site.state = self.root
+        site.github_inbox = Mock(return_value=self.inbox)
+        site.ingest_package = Mock(side_effect=RuntimeError("slug_conflict"))
+        site.store_row = Mock()
+        self.assertEqual(site.ingest_github(1, None)[1][0]["error"], "slug_conflict")
+        self.assertEqual(site.ingest_github(1, None), ([], []))
+        self.assertEqual(site.ingest_package.call_count, 1)
+        site.ingest_github(1, "example")
+        self.assertEqual(site.ingest_package.call_count, 2)
+        row = json.loads((self.root / "work/example.json").read_bytes())
+        self.assertEqual((row["status"], row["attempts"], row["result"]),
+                         ("エラー", 2, "review_package_and_target"))
 
     def test_drive_runs_without_github_access_and_takes_batch_priority(self):
         site = Site.__new__(Site)

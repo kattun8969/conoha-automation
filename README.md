@@ -88,3 +88,24 @@ launcher="$HOME/automation-common/bin/conoha-release.sh"
 
 ## みんなの期待値：先行自動公開（開発版）
 既存ingest cronを再利用する。非公開conoha-intakeのminna-intakeブランチのみ、完成稿のパッケージIDを release- で開始し、article.json に boolean の auto_publish:true を追加。status は draft のまま。これは①の完成稿の識別であり②の承認ではない。テスト・非公開・プレビューは従来のdraftのみ。サイト設定 publish_enabled が true の場合だけ公開。導入前機種の既存掲載条件と根拠確認は制作側で遵守する。公開後はWPの同一snapshot、HTTP 200・HTML内の投稿IDを検証し、Sheets published:<sha> にID/URL/hash/日時を記録。HTTP照合失敗時は公開済みでも未確認として扱い、同じ投稿IDで再検証する。新規記事を優先し、失敗はローカルとSheetsに記録。既存記事更新、画像のHTTP確認、ブラウザ表示検証は別機能。既存2サイトの公開設定は変更しない。
+
+## 日付を指定して再集計
+
+日次cronはこれまでの28日集計を維持する。コード更新後は手動で以下のように実行できる。
+
+```sh
+launcher="$HOME/automation-common/bin/conoha-release.sh"
+"$launcher" minna run report --period weekly
+"$launcher" minna run report --period monthly
+"$launcher" minna run report --start 2026-11-23 --end 2026-11-29
+```
+
+週次は月曜〜日曜、月次は暦月。最新4日分を避け、確定集計の対象になる最新の完了週・完了月を選ぶ。任意期間は両端を含む。期間別の行キーで既存28日行を維持し、同期間の再集計で同じ行を更新する。日次cronの最新結果は手動の期間集計で上書きしない。
+
+## 非公開GitHub入稿の結果と再実行
+
+既存管理シートの `ConoHa work <site>` に入稿ID、試行回数、最終実行日時、対象リビジョン、WP投稿ID・状態、失敗理由、次の操作を表示する。公開照合済みは「完了」、下書き保存済みは「検証待ち」と記録する。作業行の書き込みに失敗した場合は作業記録をConoHaに保存し、次のGitHub入稿処理で再同期する。新しいワーカーによる既存案件の履歴補完は行わない。
+
+同じ入力のslug衝突は最初の失敗で自動処理から外す。他の失敗は同一入力で3回に達すると自動処理から外す。WPの対象を照合してから入力を修正すると次のcronで改めて処理される。一時的な通信障害が解消したあとに同じ入力を処理する場合は、実機で入稿IDを明示して実行する。古い原稿を既存記事の更新指示として再投入するとslug衝突になる。
+
+通常チャットからは管理シートを読み、`ConoHa v1 <site>` の `job:ingest` 行と `ConoHa work <site>` の個別行を確認する。実機のstdout、ローカルジャーナル、同期ログの全文はConoHaの認証済み環境で確認する。新しい版で実行されたcronの行には `release` が追加される。
