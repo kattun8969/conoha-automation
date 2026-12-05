@@ -18,6 +18,24 @@ LOG_LIMIT = 150000
 SCAN_LIMIT = 24
 
 
+def classify_error(line):
+    """Return only fixed diagnostic labels; never expose log text or secrets."""
+    if not re.search(r"github|git fetch|git pull|git clone|git ls-remote", line, re.I):
+        return None
+    patterns = (
+        (r"\b401\b|bad credentials|authentication failed", "authentication", False),
+        (r"\b403\b|permission denied|rate limit", "permission_or_rate_limit", False),
+        (r"\b404\b|repository not found|remote ref.*not found", "repository_or_ref", False),
+        (r"\b429\b|\b50[234]\b|timed out|connection reset|could not resolve", "transient_network", True),
+        (r"sha256|checksum|hash mismatch|invalid manifest", "package_validation", False),
+        (r"github_errors[\x22\x27]?\s*:\s*[1-9]\d*", "unclassified_github_error", False),
+    )
+    for pattern, code, retryable in patterns:
+        if re.search(pattern, line, re.I):
+            return {"error_code": code, "retryable": retryable}
+    return None
+
+
 def probe(home):
     home = Path(home).expanduser().resolve()
     site = home / "mynewgear-system"
@@ -63,10 +81,13 @@ def probe(home):
             processed = re.search(r'["\']processed["\']\s*:\s*(\d+)', line)
             draft_count = re.search(r'["\']draft_ids["\']\s*:\s*\[([^\]]{0,180})\]', line)
             status = re.search(r'["\']status["\']\s*:\s*["\'](success|error|failed|ok|draft|publish)["\']', line, re.I)
-            if not any((kind, ex, processed, status)):
+            diagnostic = classify_error(line)
+            if not any((kind, ex, processed, status, diagnostic)):
                 continue
             t = TIME_RE.search(line)
             item = {}
+            if diagnostic:
+                item.update(diagnostic)
             if t:
                 item["time"] = t.group(1)
             if kind:
