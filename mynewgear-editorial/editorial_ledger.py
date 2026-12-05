@@ -28,9 +28,11 @@ def rows_from_log(lines):
             stamp = stamp.astimezone(timezone(timedelta(hours=9))).isoformat()
         except (ValueError, KeyError, TypeError, AttributeError):
             continue
-        if status != "already_verified":
-            counts[job] += 1
         previous = latest.get(job)
+        if status == "ready" and previous and previous[8] != "ready":
+            continue
+        if status not in ("already_verified", "ready"):
+            counts[job] += 1
         if previous and stamp < previous[2]:
             continue
         reason = e.get("reason", "")
@@ -70,6 +72,8 @@ def sync(service, rows):
         if row[0] in index:
             i, old = index[row[0]]
             old = (old + [""] * 12)[:12]
+            if row[8] == "ready" and old[8] and old[8] != "ready":
+                continue
             if old[2] and str(old[2]) > row[2]:
                 continue
             for j in (5,6,7,10):
