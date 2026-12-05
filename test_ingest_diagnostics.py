@@ -1,5 +1,7 @@
 import unittest
-from mynewgear_ingest_probe import classify_error
+import tempfile
+from pathlib import Path
+from mynewgear_ingest_probe import classify_error, probe
 
 class DiagnosticTests(unittest.TestCase):
     def test_categories(self):
@@ -14,6 +16,19 @@ class DiagnosticTests(unittest.TestCase):
         for line, code, retryable in cases:
             with self.subTest(code=code):
                 self.assertEqual(classify_error(line), {"error_code": code, "retryable": retryable})
+
+    def test_rate_limit_and_success(self):
+        self.assertEqual(classify_error("GitHub HTTP 429"), {"error_code": "rate_limit", "retryable": False})
+        self.assertIsNone(classify_error("GitHub checksum verified"))
+
+    def test_log_integration(self):
+        with tempfile.TemporaryDirectory() as home:
+            logs = Path(home) / "mynewgear-system" / "logs"
+            logs.mkdir(parents=True)
+            (logs / "ingest.log").write_text("GitHub HTTP 401 token=EXAMPLE_SECRET\n", encoding="utf-8")
+            result = probe(home)
+            self.assertEqual(result["activity"][0]["events"][0]["error_code"], "authentication")
+            self.assertNotIn("EXAMPLE_SECRET", str(result))
 
     def test_no_secret_echo(self):
         result = classify_error("GitHub HTTP 401 token=EXAMPLE_SECRET")
