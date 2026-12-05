@@ -1,5 +1,14 @@
 # ConoHa記事運用の引き継ぎ（2026-12-05 JST）
 
+## 2026-12-05 夜の確認と変更
+
+- Toru `one-ok-rock-toru-20261205-v3` は WordPress の同一投稿1452にv3の本文を反映して直接公開。PR表記、商品カード3件、比較商品画像3点、もしも計測形式の購入リンクを公開ページで確認。アイキャッチは未設定。ConoHaジョブ自体の成功は確認できていない。公開後、v3を専用キューから、旧版のマニフェストを入稿用ブランチから外した。[Toru公開記事](https://mynewgear.cyou/one-ok-rock-toru-soundmake)
+- NEURIGの公開済み投稿1439を確認。アイキャッチ1444、比較機器3点の商品画像、計測形式のリンク、比較・購入判断の本文を確認。既存の公開slugを対象にした `create` は再送せず、専用キューから外した。ジョブの実行履歴と公開ページは別々に確認する。[NEURIG公開記事](https://mynewgear.cyou/zoom-neurig-guide)
+- Keeleyの旧マニフェストは既存公開投稿1409と同じslugを新規入稿へ渡していた。旧マニフェストの撤去は前の作業で完了している。既存公開slugを渡すと新規入稿コードが `slug_conflict` で止めることをコードと回帰テストで確認した。停止当時の実機エラー行は未取得。[旧マニフェストの削除記録](https://github.com/kattun8969/conoha-intake/commit/b7ec02cf4869260c7cfc30276649b65ea4b370a8)
+- 週次・月次・期間指定のレポート、GitHub入稿ID単位の台帳同期、同一入力の反復失敗の自動隔離をテスト済み。みんなの期待値向けのリリース指定は更新済み。実機で版が切り替わったかは台帳の `job:ingest` に出る `release` と現物で確認する。[実装](https://github.com/kattun8969/conoha-automation/commit/7525261d7d39dbe6d74e728c802a528b59b41d05)
+- 3サイトの共通編集キュー、既存WordPress編集処理の横展開、編集結果を既存Sheetsへ自動転記・読戻しする処理は候補版。[PR #6](https://github.com/kattun8969/conoha-automation/pull/6) のREADMEに登録仕様と起動方法を記載した。既存の期待値計算ツールは専門担当の経路を使う。
+- 通常チャットからは新規記事の登録、ギターの既存公開キュー登録、管理シートと公開ページの照合が可能。実機への初回設置、サイト単位の有効化、WordPressの非公開プレビュー、失敗ログの詳細確認、版の切り戻しには認証済みの操作環境、または既存SSHでの操作が必要。[非公開入稿の登録仕様](https://github.com/kattun8969/conoha-intake/blob/main/README.md) · [既存管理シート](https://docs.google.com/spreadsheets/d/1u2wU8w3dvYa5t5uEXSP8X3Z-Yc6tHKDxkbRDdhHsbEw/edit)
+
 ## 通常チャット・定期タスクでの運用
 
 まいにゅーぎあーの制作・公開・既存記事更新は、通常チャットからGitHubの `kattun8969/mynewgear:main` に登録する。原稿・画像は `articles/<記事スラッグ>/`、作業指示は [articles/conoha-jobs.json](https://github.com/kattun8969/mynewgear/blob/main/articles/conoha-jobs.json)、商品情報は [data/product-master.json](https://github.com/kattun8969/mynewgear/blob/main/data/product-master.json) を使用する。ConoHa WINGの「まいにゅーぎあー 記事公開・リライト（30分間隔）」が毎時20分・50分に処理する。新規・更新・原稿準備の日常作業はこの経路を使う。
