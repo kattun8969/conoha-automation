@@ -51,3 +51,13 @@ job="$HOME/mynewgear-system/editorial-runtime/current/mynewgear-editorial/mynewg
 - 公開HTMLで新規追加の本文要素・画像・リンクを検証する。公開ページでのリンク表示を照合し、広告のクリックは発生させない。
 
 ローカル回帰テストは `php test-editorial.php /path/to/wordpress` で実行できる。
+
+## 3サイト共通の非公開編集キュー（候補版）
+
+公開原稿の新規作成は従来のサイト別入稿で行う。非公開編集キューは `kattun8969/conoha-intake:main` の `editorial/<site>/jobs.json` を読む。対象キーは `mynewgear`、`trunkroom`、`minna`。公開済み記事の本文・画像・アイキャッチ・広告差分は、従来のギター用と同じWP-CLI処理で保存前チェックと公開後の読み戻しを行う。
+
+- マニフェストは `{"schema":1,"site":"minna","jobs":[...]}`。作業IDは `edit-` から始める。原稿・画像は先に `editorial/<site>/<WPスラッグ>/` に登録し、マニフェストで各ファイルのGit blob SHAを指定する。
+- トランクルームと期待値では公開済み記事に対する `rewrite` のみ。本文を変更する場合は `section` を必須とし、既存の他の節を保持する。他サイト画像URLの置換、期待値ツールのコード変更、自動公開指示は対象外。既存のASP・商品リンクはWordPressのサイト設定に従う。個別広告は `direct_links`、サイト別 `editorial/<site>/product-master.json`、実機側の承認済み `config/editorial-affiliates.json` がそろっている場合に追加できる。
+- 本処理のトークンは各サイトの `config/editorial-intake.token` に権限600で置く。非公開入稿庫のみ選択したContents読み取り権限。テストは `--private-queue --site <site> --job <ID>` を指定し、`--execute` を付けずに実行する。
+- 本番書き込みはサイト設定 `editorial_private_enabled: true` の場合だけ動く。レビュー済みリリースの `run-private-editorial.sh <site> --job <ID>` は、実行後に既存管理シートの `ConoHa work <site>` へ転記し、行を読み戻す。ログは `~/automation-common/logs/<site>-editorial-private.log`。同一作業IDの繰り返し失敗は3回で定期処理対象から外す。原稿や広告の指定を修正したら新しい作業IDを使う。一時的な実機障害の解消後は同じIDを指定して再試行できる。
+- 既存のギター用コマンドは同じ引数で動作する。ギター用ジョブは旧経路と非公開経路に二重登録しない。稼働開始はサイトごとの読取テストと実記事の差分確認後に行う。
