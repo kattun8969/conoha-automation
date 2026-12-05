@@ -60,6 +60,11 @@ def rows_from_log(lines, site="mynewgear"):
             revision = ""
         next_action = e.get("next")
         detail = f"{status}: {next_action}" if next_action in ("review_job", "register_new_job_id") else status
+        if status in ("verified", "already_verified"):
+            featured = e.get("featured_image")
+            links = e.get("added_links")
+            if type(featured) is int and type(links) is int:
+                detail += f": featured={featured}; added_links={links}"
         latest[job] = [job, STATUS[status], stamp, "", "editorial", pid, wp, images, detail, reason, revision, stamp]
     for job, row in latest.items():
         row[3] = counts[job] or ""

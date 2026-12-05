@@ -600,9 +600,11 @@ def main():
 if __name__ == "__main__":
     import sys
     status = main()
-    if len(sys.argv) == 3 and sys.argv[2] == "ingest" and status == 0:
+    if len(sys.argv) == 3 and sys.argv[2] == "ingest" and sys.argv[1] in SITES:
         site = Site(Path.home(), sys.argv[1])
-        if site.settings.get("mode") == "active" and site.settings.get("editorial_private_enabled", True):
+        base = site.home / "automation-common"
+        if (site.settings.get("mode") == "active" and site.settings.get("editorial_private_enabled", True)
+                and not (base / "PAUSE").exists() and not (base / f"PAUSE-{site.domain}").exists()):
             from editorial_integration import after_intake
             after_intake(site)
     raise SystemExit(status)

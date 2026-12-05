@@ -306,7 +306,7 @@ function mng_plan($request, $before, $apply) {
     $body .= "\n\n<!-- wp:html -->\n<span id=\"" . $marker . "\" hidden></span>\n<!-- /wp:html -->";
     $after = $before;
     $after['post_content'] = $body;
-    $after['post_status'] = $job['action'] === 'edit_draft' ? 'draft' : 'publish';
+    $after['post_status'] = ($job['action'] ?? '') === 'edit_draft' ? 'draft' : 'publish';
     $after['post_title'] = $job['title'] ?? $before['post_title'];
     $after['featured'] = isset($job['featured_image']) ? $media[$job['featured_image']]['id'] : $before['featured'];
     $images = array_values(array_intersect(array_column($media, 'url'), $new_refs['images']));
@@ -393,6 +393,7 @@ function mng_receipt($status, $record, $url = '') {
         'status' => $status, 'post_id' => $record['id'], 'url' => $url,
         'wp_status' => $record[$status === 'restored' ? 'before' : 'after']['post_status'],
         'body_images' => count($proof['body_images']), 'featured_image' => $record['after']['featured'],
+        'added_links' => count($proof['added_links']),
         'pochipp_products' => $proof['product_ids'], 'affiliate_links' => count($proof['affiliate_urls']),
         'affiliate_unconfirmed' => $proof['affiliate_unconfirmed'],
     ];

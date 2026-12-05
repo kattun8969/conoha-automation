@@ -178,7 +178,8 @@ def submit(home, user, state, github, ref, master, job, execute, recovery, site,
                     "post_id": saved["id"], "url": saved.get("url", saved["before"]["url"]),
                     "wp_status": saved["before" if saved["status"] == "restored" else "after"]["post_status"],
                     "featured_image": saved["after"]["featured"],
-                    "body_images": len(saved["proof"]["body_images"])}
+                    "body_images": len(saved["proof"]["body_images"]),
+                    "added_links": len(saved["proof"]["added_links"])}
     # Recovery uses the private journal, so GitHub changes cannot alter the restore target.
     with tempfile.TemporaryDirectory(dir=state) as name:
         directory = Path(name)
