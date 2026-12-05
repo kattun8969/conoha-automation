@@ -20,6 +20,7 @@ class DiagnosticTests(unittest.TestCase):
     def test_rate_limit_and_success(self):
         self.assertEqual(classify_error("GitHub HTTP 429"), {"error_code": "rate_limit", "retryable": False})
         self.assertIsNone(classify_error("GitHub checksum verified"))
+        self.assertIsNone(classify_error("GitHub fetched 401 files successfully"))
 
     def test_log_integration(self):
         with tempfile.TemporaryDirectory() as home:
