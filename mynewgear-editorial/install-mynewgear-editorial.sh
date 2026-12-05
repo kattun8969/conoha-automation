@@ -16,10 +16,13 @@ stage=$(mktemp -d "$root/.stage.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 
 if [[ ! -f "$root/$sha/.verified" ]]; then
-  git -C "$stage" init -q
-  git -C "$stage" fetch --no-tags --depth=1 https://github.com/kattun8969/conoha-automation.git "$sha"
-  [[ $(git -C "$stage" rev-parse FETCH_HEAD) == "$sha" ]]
-  git -C "$stage" -c core.hooksPath=/dev/null checkout -q --detach "$sha"
+  (
+    cd "$stage"
+    git init -q
+    git fetch --no-tags --depth=1 https://github.com/kattun8969/conoha-automation.git "$sha"
+    [[ $(git rev-parse FETCH_HEAD) == "$sha" ]]
+    git -c core.hooksPath=/dev/null checkout -q --detach "$sha"
+  )
   php -l "$stage/mynewgear-editorial/mynewgear_editorial.php"
   "$python" -m py_compile "$stage/mynewgear-editorial/mynewgear_editorial.py"
   touch "$stage/.verified"
