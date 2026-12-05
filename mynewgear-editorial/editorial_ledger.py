@@ -44,6 +44,9 @@ def rows_from_log(lines):
             wp = "publish"
         images = e.get("image_count", "")
         images = images if type(images) is int and images >= 0 else ""
+        if previous and status == "already_verified":
+            pid = pid or previous[5]
+            images = previous[7] if images == "" else images
         latest[job] = [job, STATUS[status], stamp, "", "editorial", pid, wp, images, status, reason, "", stamp]
     for job, row in latest.items():
         row[3] = counts[job] or ""
@@ -74,6 +77,8 @@ def sync(service, rows):
                     row[j] = old[j]
             if row[3] == "":
                 row[3] = old[3]
+            elif str(old[3]).isdigit():
+                row[3] = max(int(old[3]), row[3])
             if row == old:
                 continue
         else:
