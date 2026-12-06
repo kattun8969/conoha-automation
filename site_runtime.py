@@ -348,7 +348,7 @@ class Site:
             try:
                 package = inbox.ready_zip(files)
                 sha = digest(package)
-                auto = eligible(self.name, self.settings, name, package) if self.name == "minna" else False
+                auto = eligible(self.name, self.settings, name, package) if self.name in {"minna", "mynewgear"} else False
                 if not (self.state / f"{sha}.json").is_file():
                     receipts.append(self.ingest_package(package, sha))
                 if auto:
@@ -411,7 +411,7 @@ class Site:
     def publish_final(self, sha, *, expected_slug=None):
         # A persisted draft receipt is written before publishing. On a retry,
         # publish accepts the same already-published snapshot, never a new post.
-        if self.name != "minna" or self.settings.get("publish_enabled") is not True:
+        if self.name not in {"minna", "mynewgear"} or self.settings.get("publish_enabled") is not True:
             raise ValueError("auto_publish_disabled")
         receipt_path = self.state / f"{sha}.json"
         receipt = json.loads(receipt_path.read_bytes())
