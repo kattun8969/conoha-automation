@@ -178,10 +178,12 @@ class Site:
 
     def record_job_result(self, task, result, ok, failure=None):
         """Overwrite only a dedicated latest-run row in the owned site tab."""
-        if task not in {"ingest", "report", "publish"}:
+        if task not in {"ingest", "report", "publish", "check"}:
             raise ValueError("invalid_job_receipt_task")
         receipt = {"at": datetime.now(ZoneInfo("Asia/Tokyo")).isoformat(timespec="seconds"),
                    "status": "ok" if ok else "error"}
+        if task == "check":
+            receipt["migration_hold"] = True
         for field in ("processed", "periods", "published"):
             value = result.get(field)
             if type(value) is int and value >= 0:
@@ -577,6 +579,8 @@ def main():
             try:
                 result = action() or {}
                 ok = (args.task != "check" or all(v == "ok" for v in result.values())) and not result.get("github_errors") and not result.get("drive_errors")
+                if args.task == "check":
+                    site.record_job_result("check", result, ok)
                 if args.task in {"ingest", "publish"} or (args.task == "report" and period == "rolling"):
                     try:
                         site.record_job_result(args.task, result, ok)
