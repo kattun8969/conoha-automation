@@ -151,20 +151,8 @@ def source(github, ref, job, spec, limit):
 
 
 def wp(home, user, directory, payload):
-    wordpress = (home / "public_html" / DOMAINS[payload["site"]]).resolve()
-    if (wordpress.parent != (home / "public_html").resolve()
-            or not (wordpress / "wp-config.php").is_file()):
-        raise ValueError("wordpress_path")
-    request = directory / "request.json"
-    request.write_bytes(encode(payload))
-    php = os.environ.get("MNG_PHP_BIN", "php")
-    command = [php, str(home / "automation-common/bin/wp-cli.phar"), f"--path={wordpress}",
-               f"--user={user}", "eval-file", str(Path(__file__).with_name("mynewgear_editorial.php")), str(request)]
-    result = subprocess.run(command, capture_output=True, text=True, timeout=300)
-    lines = [line[5:] for line in result.stdout.splitlines() if line.startswith("MNG: ")]
-    if result.returncode or len(lines) != 1:
-        raise RuntimeError("wordpress_result_unconfirmed")
-    return json.loads(lines[0])
+    # Do not invoke WP-CLI even when called outside the CLI entry point.
+    raise PermissionError("governance_migration_hold")
 
 
 def submit(home, user, state, github, ref, master, job, execute, recovery, site, private):

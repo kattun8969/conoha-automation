@@ -418,6 +418,7 @@ function mng_restore($path, $record) {
 }
 
 function mng_job($request) {
+    throw new RuntimeException('governance_migration_hold');
     // WP-CLI can evaluate this file inside a method scope, where a local
     // variable does not populate the request used by the helper functions.
     $GLOBALS['mng_request'] = $request;
@@ -502,11 +503,4 @@ function mng_error($error) {
 if (defined('WP_CLI') && WP_CLI) {
     WP_CLI::error('governance_migration_hold');
     return;
-    try {
-        $mng_request = mng_json($args[0]);
-        $output = mng_job($mng_request);
-    } catch (Throwable $error) {
-        $output = ['status' => 'error', 'reason' => mng_error($error)];
-    }
-    WP_CLI::line('MNG: ' . wp_json_encode($output, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
 }

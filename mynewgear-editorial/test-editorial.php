@@ -77,9 +77,10 @@ function scoped_queue_request($site) {
 }
 foreach (MNG_DOMAINS as $site => $host) {
     $GLOBALS['editorial_test_host'] = $host;
-    rejects(static fn() => scoped_queue_request($site), 'wordpress_user_capability');
+    rejects(static fn() => scoped_queue_request($site), 'governance_migration_hold');
+    $GLOBALS['mng_request'] = ['site' => $site];
     expect(mng_domain() === $host, 'Resolve site from the scoped WP-CLI request');
 }
 $GLOBALS['editorial_test_host'] = 'mynewgear.cyou';
-rejects(static fn() => scoped_queue_request('minna'), 'site_mismatch');
+rejects(static fn() => scoped_queue_request('minna'), 'governance_migration_hold');
 echo "Editorial checks passed.\n";
