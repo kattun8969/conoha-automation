@@ -134,3 +134,6 @@ ConoHaのcronに次のコマンドを毎分で1件登録する。既存cronの�
 ```sh
 cd "$HOME/minna-system/common-releases/current" && ./venv/bin/python dispatch.py >> "$HOME/automation-common/logs/dispatch-current.log" 2>&1
 ```
+
+### トランクルームの個別承認公開
+自動公開設定 `publish_enabled:false` は維持する。オーナーが明示承認した既存下書きに限り、認証済み非公開 dispatch の `publish_draft` に `approved:true`、正確な投稿ID・slug・パッケージSHAを指定する。WPの保存済みスナップショットと一致する場合だけ公開し、公開URLの投稿IDも照合する。新規自動公開や旧cronは有効化しない。編集後に保存済みスナップショットが異なる場合は対象を再照合し、無理に公開しない。

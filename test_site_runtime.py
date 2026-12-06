@@ -171,3 +171,25 @@ class RuntimeTests(unittest.TestCase):
         site.settings = {}
         with self.assertRaises(ValueError):
             site.publish("a" * 64)
+
+
+    def test_trunkroom_publish_only_explicit_matching_approved_draft(self):
+        import json
+        from unittest.mock import patch
+        site = Site.__new__(Site)
+        site.name, site.domain, site.state = "trunkroom", "trunkroom-navi.click", self.root
+        site.settings = {"publish_enabled": False}
+        sha = "a" * 64
+        (self.root / (sha + ".json")).write_text(json.dumps({"id": 83, "status": "draft", "snapshot": "verified"}))
+        site.wordpress = Mock(return_value={"id": 83, "status": "publish", "snapshot": "verified", "url": "https://trunkroom-navi.click/article/"})
+        site.store_row = Mock()
+        for kwargs in ({}, {"expected_slug": "article"}, {"expected_slug": "article", "approved_post_id": True}):
+            with self.assertRaisesRegex(ValueError, "auto_publish_disabled"):
+                site.publish_final(sha, **kwargs)
+        with self.assertRaisesRegex(ValueError, "dispatch_post_id_mismatch"):
+            site.publish_final(sha, expected_slug="article", approved_post_id=84)
+        site.wordpress.assert_not_called()
+        with patch("site_runtime.verify_public"):
+            self.assertEqual(site.publish_final(sha, expected_slug="article", approved_post_id=83), 83)
+        self.assertEqual(site.wordpress.call_args.args[1]["expected_slug"], "article")
+        self.assertFalse(site.settings["publish_enabled"])

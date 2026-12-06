@@ -408,13 +408,21 @@ class Site:
             result["github_errors"] = errors
         return result
 
-    def publish_final(self, sha, *, expected_slug=None):
-        # A persisted draft receipt is written before publishing. On a retry,
-        # publish accepts the same already-published snapshot, never a new post.
-        if self.name not in {"minna", "mynewgear"} or self.settings.get("publish_enabled") is not True:
+    def publish_final(self, sha, *, expected_slug=None, approved_post_id=None):
+        # Only the authenticated, explicitly approved dispatch of an existing
+        # trunkroom draft may publish while its global auto-publish stays off.
+        targeted = (self.name == "trunkroom" and type(approved_post_id) is int
+                    and approved_post_id > 0 and isinstance(expected_slug, str)
+                    and re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", expected_slug))
+        if not targeted and (self.name not in {"minna", "mynewgear"}
+                             or self.settings.get("publish_enabled") is not True):
             raise ValueError("auto_publish_disabled")
+        if not re.fullmatch(r"[a-f0-9]{64}", sha):
+            raise ValueError("invalid_package_sha")
         receipt_path = self.state / f"{sha}.json"
         receipt = json.loads(receipt_path.read_bytes())
+        if targeted and receipt["id"] != approved_post_id:
+            raise ValueError("dispatch_post_id_mismatch")
         payload = {**receipt, "sha": sha, "domain": self.domain}
         if expected_slug is not None:
             payload["expected_slug"] = expected_slug
@@ -611,3 +619,4 @@ if __name__ == "__main__":
             from editorial_integration import after_intake
             after_intake(site)
     raise SystemExit(status)
+

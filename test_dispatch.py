@@ -3,9 +3,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from dispatch import run_item, validate
+from dispatch import package_operation, run_item, validate
 
 
 class TestDispatch(TestCase):
@@ -40,3 +40,31 @@ class TestDispatch(TestCase):
                 self.assertEqual(process.call_count, 2)
                 state = json.loads(receipt.read_bytes())
                 self.assertEqual((state["attempts"], state["wp_id"], state["status"]), (2, 83, "検証待ち"))
+
+
+    def test_trunkroom_dispatch_requires_approval_and_exact_id(self):
+        with TemporaryDirectory() as folder:
+            state = Path(folder)
+            sha = "a" * 64
+            receipt_file = state / (sha + ".json")
+            draft = {"id": 83, "status": "draft", "snapshot": "verified"}
+            published = {**draft, "status": "publish", "url": "https://trunkroom-navi.click/article/"}
+            receipt_file.write_text(json.dumps(draft))
+            site = SimpleNamespace(name="trunkroom", domain="trunkroom-navi.click", state=state,
+                                   settings={"publish_enabled": False}, require_sheet=Mock(),
+                                   wordpress=Mock(return_value=published))
+            site.publish_final = Mock(side_effect=lambda *args, **kwargs: receipt_file.write_text(json.dumps(published)))
+            job = {"id": "now-release", "site": "trunkroom", "operation": "publish_draft",
+                   "attempt": 1, "package_sha": sha, "post_id": 83, "slug": "article", "approved": True}
+            with self.assertRaisesRegex(ValueError, "dispatch_approval_required"):
+                package_operation(site, {**job, "approved": False})
+            with self.assertRaisesRegex(ValueError, "dispatch_post_id_mismatch"):
+                package_operation(site, {**job, "post_id": 84})
+            site.publish_final.assert_not_called()
+            with patch("dispatch.verify_public"):
+                result = package_operation(site, job)
+                self.assertEqual(result["status"], "publish")
+                site.publish_final.assert_called_once_with(sha, expected_slug="article", approved_post_id=83)
+                package_operation(site, job)
+                self.assertEqual(site.publish_final.call_count, 1)
+            self.assertFalse(site.settings["publish_enabled"])

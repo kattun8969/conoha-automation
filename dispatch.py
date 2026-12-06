@@ -101,10 +101,15 @@ def package_operation(site, item):
     if item["operation"] == "publish_draft":
         if receipt["id"] != item["post_id"]:
             raise ValueError("dispatch_post_id_mismatch")
-        if site.settings.get("publish_enabled") is not True:
+        if item.get("approved") is not True:
+            raise ValueError("dispatch_approval_required")
+        if site.name != "trunkroom" and site.settings.get("publish_enabled") is not True:
             raise ValueError("publish_not_enabled")
         if receipt["status"] != "publish":
-            site.publish_final(sha, expected_slug=item["slug"])
+            if site.name == "trunkroom":
+                site.publish_final(sha, expected_slug=item["slug"], approved_post_id=item["post_id"])
+            else:
+                site.publish_final(sha, expected_slug=item["slug"])
             receipt = json.loads(receipt_file.read_bytes())
     if item["operation"] != "intake" or receipt["status"] == "publish":
         if receipt["status"] != "publish":
@@ -228,3 +233,4 @@ def main():
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
