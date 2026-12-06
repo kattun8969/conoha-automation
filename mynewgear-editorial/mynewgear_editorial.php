@@ -410,8 +410,12 @@ function mng_restore($path, $record) {
 }
 
 function mng_job($request) {
-    mng_require(mng_domain() !== '' && wp_parse_url(home_url(), PHP_URL_HOST) === mng_domain()
-        && wp_parse_url(site_url(), PHP_URL_HOST) === mng_domain(), 'site_mismatch');
+    // WP-CLI can evaluate this file inside a method scope, where a local
+    // variable does not populate the request used by the helper functions.
+    $GLOBALS['mng_request'] = $request;
+    $domain = mng_domain();
+    mng_require($domain !== '' && wp_parse_url(site_url(), PHP_URL_HOST) === $domain, 'site_mismatch');
+    mng_require(wp_parse_url(home_url(), PHP_URL_HOST) === $domain, 'wordpress_home_mismatch');
     mng_require(current_user_can('publish_posts') && current_user_can('unfiltered_html'), 'wordpress_user_capability');
     $job = $request['job'];
     $operation = $request['operation'];

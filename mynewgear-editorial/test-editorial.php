@@ -68,4 +68,18 @@ $modified = $after;
 $modified['post_title'] = '同時に保存された別の変更';
 expect(!mng_partial($modified, $before, $after), 'Retain an independent editorial change during recovery');
 expect(mng_partial(array_replace($before, ['featured' => $after['featured']]), $before, $after), 'Recover after an interrupted write');
+function home_url() { return 'https://' . $GLOBALS['editorial_test_host']; }
+function site_url() { return home_url(); }
+function current_user_can($capability) { return false; }
+function scoped_queue_request($site) {
+    $mng_request = ['site' => $site];
+    mng_job($mng_request);
+}
+foreach (MNG_DOMAINS as $site => $host) {
+    $GLOBALS['editorial_test_host'] = $host;
+    rejects(static fn() => scoped_queue_request($site), 'wordpress_user_capability');
+    expect(mng_domain() === $host, 'Resolve site from the scoped WP-CLI request');
+}
+$GLOBALS['editorial_test_host'] = 'mynewgear.cyou';
+rejects(static fn() => scoped_queue_request('minna'), 'site_mismatch');
 echo "Editorial checks passed.\n";
