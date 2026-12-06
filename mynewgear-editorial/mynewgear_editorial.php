@@ -500,6 +500,8 @@ function mng_error($error) {
 }
 
 if (defined('WP_CLI') && WP_CLI) {
+    WP_CLI::error('governance_migration_hold');
+    return;
     try {
         $mng_request = mng_json($args[0]);
         $output = mng_job($mng_request);
