@@ -82,3 +82,28 @@ class RuntimeTests(unittest.TestCase):
         site.settings = {}
         with self.assertRaises(ValueError):
             site.publish("a" * 64)
+
+    def test_migration_hold_blocks_wordpress_mutations(self):
+        site = Site.__new__(Site)
+        from unittest.mock import patch
+        with patch("site_runtime.subprocess.run") as run:
+            for verb in ("draft", "publish", "edit", "image", "unknown"):
+                with self.subTest(verb=verb):
+                    with self.assertRaisesRegex(PermissionError, "governance_migration_hold"):
+                        site.wordpress(verb, {})
+            run.assert_not_called()
+
+    def test_migration_hold_does_not_block_check(self):
+        site = Site.__new__(Site)
+        site.home = self.root
+        site.domain = "trunkroom-navi.click"
+        site.state = self.root
+        site.settings = {}
+        wp = self.root / "public_html" / site.domain
+        wp.mkdir(parents=True)
+        (wp / "wp-config.php").touch()
+        from unittest.mock import patch
+        with patch("site_runtime.subprocess.run", return_value=Mock(
+                returncode=0, stdout='CONOHA: {"ok": true}', stderr="")) as run:
+            self.assertEqual(site.wordpress("check", {}), {"ok": True})
+            run.assert_called_once()
