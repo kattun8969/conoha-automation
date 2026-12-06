@@ -1,4 +1,4 @@
-"""Opt-in publication only for final articles from the private minna inbox."""
+"""Opt-in publication for authorized articles from private site inboxes."""
 import json
 import io
 import re
@@ -17,7 +17,7 @@ def eligible(site, settings, name, package):
         raise ValueError("invalid_publish_intent")
     if not intent:
         return False
-    if site != "minna" or doc.get("site") != site:
+    if site not in {"minna", "mynewgear"} or doc.get("site") != site:
         raise ValueError("auto_publish_wrong_site")
     if not settings.get("publish_enabled") is True:
         raise ValueError("auto_publish_disabled")
