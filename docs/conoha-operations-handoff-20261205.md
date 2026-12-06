@@ -69,3 +69,6 @@ ConoHa上に既存のSSH・WP-CLI・Python・Git環境がある。このWorkセ�
 - サーバーの `~/mynewgear-system/editorial-runtime/current` を稼働版に設定。ユーザーのcron設定はバックアップを保存。WINGの初回導入専用ジョブをOFFにし、運用用ジョブはON。公開領域外の導入ファイル、診断ログ、二重実行防止ディレクトリは作業証跡として保持。
 - 実機検証済み: 羊文学 ID1254（新規アイキャッチ1453）、Saucy Dog ID1445（本文画像追加）、Mrs. GREEN APPLE ID1384（既存画像を維持して更新）。3件とも公開本文と2商品のPochippを確認し、今回の対象カードに紐づく成果計測形式のリンクを各7件確認。
 - 11:50 JSTの定期実行で、成功済み3件はすべて `already_verified`。重複更新を防止できた。Toruの初回公開（ID1452）はv1・v2とも `existing_links_would_be_lost` で書き込み前に停止し、下書きを保持。失敗ジョブだけをキューから外した。[保留コミット d797a30](https://github.com/kattun8969/mynewgear/commit/d797a30aced36d4e2af8fb9e5a8b1b1a2ce4bc33)。直前のキューは [35947de時点](https://github.com/kattun8969/mynewgear/blob/35947ded62d93931e912f6fd85cd937ac208ba25/articles/conoha-jobs.json) を参照。再開時はSSHで保存本文のリンク差分を照合し、新しい作業IDで登録する。
+
+## 障害改善担当への移管（12/6）
+共通編集キューの再試行隔離は [INC-001](https://github.com/kattun8969/operations-improvement/issues/1) と [PR #7](https://github.com/kattun8969/conoha-automation/pull/7) で管理。修正候補あり、動作・本番検証待ち。通常担当は重複開発せず既存入稿経路を継続する。次の操作は改善担当によるユニットテスト、統合、実機検証。解除条件は2回隔離・再投入防止・Sheets反映の実測確認。
