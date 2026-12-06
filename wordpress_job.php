@@ -1,6 +1,9 @@
 <?php
 // Executed by WP-CLI against the locally configured site.
 $mode = $args[0];
+if (!in_array($mode, ['check', 'verify_release'], true)) {
+    WP_CLI::error('governance_migration_hold');
+}
 $input = json_decode(file_get_contents($args[1]), true, 32, JSON_THROW_ON_ERROR);
 function conoha_fail($code) { WP_CLI::error($code); }
 function conoha_reply($data) { WP_CLI::line('CONOHA: ' . wp_json_encode($data)); }
