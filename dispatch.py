@@ -78,8 +78,8 @@ def read_package(site, item):
     if manifest["slug"] != item["slug"]:
         raise ValueError("post_slug_mismatch")
     requested = item["operation"] == "publish_new"
-    if requested and manifest.get("publication") != {"mode": "auto", "review": "passed"}:
-        raise ValueError("dispatch_publication_review_required")
+    if requested and manifest.get("auto_publish") is not True:
+        raise ValueError("dispatch_publish_intent_required")
     auto = eligible(site.name, site.settings, item["package"], data)
     if auto != requested:
         raise ValueError("dispatch_publish_intent_mismatch")
