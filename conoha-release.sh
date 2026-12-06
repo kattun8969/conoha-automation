@@ -68,6 +68,11 @@ case "$action" in
     printf 'rolled back %s %s\n' "$site" "$old"
     ;;
   run)
+    # Migration hold: only explicitly read-only commands may enter this legacy launcher.
+    case "${1:-}" in
+      check|report) ;;
+      *) printf 'governance_migration_hold: %s %s\n' "$site" "${1:-missing}" >&2; exit 77;;
+    esac
     version=$(readlink "$versions/current")
     valid_sha "$version"
     [[ -f "$versions/$version/.verified" ]]
