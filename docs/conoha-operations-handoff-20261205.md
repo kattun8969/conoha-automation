@@ -12,6 +12,8 @@
 
 ## 通常チャット・定期タスクでの運用
 
+**実行順序（12/6）:** Toru 1452・NEURIG 1439の公開確認は上記の実機証跡を引き継ぎ、変更がない限り再調査しない。Toruのアイキャッチ不足は別の未完了案件。共通編集キューの本番有効化を待つ間も、稼働済みの新規入稿とギター専用編集経路で制作を継続する。週次11/23〜29は上記の確定期間の取得結果を使用し、28日集計で代用しない。
+
 まいにゅーぎあーの制作・公開・既存記事更新は、通常チャットからGitHubの `kattun8969/mynewgear:main` に登録する。原稿・画像は `articles/<記事スラッグ>/`、作業指示は [articles/conoha-jobs.json](https://github.com/kattun8969/mynewgear/blob/main/articles/conoha-jobs.json)、商品情報は [data/product-master.json](https://github.com/kattun8969/mynewgear/blob/main/data/product-master.json) を使用する。ConoHa WINGの「まいにゅーぎあー 記事公開・リライト（30分間隔）」が毎時20分・50分に処理する。新規・更新・原稿準備の日常作業はこの経路を使う。
 
 キューの外側は `{"schema":1,"site":"mynewgear","jobs":[…]}`。原稿・画像を先に登録し、対象ファイルのGit blob SHA（40桁）をキューに指定する。作業IDは一意とし、原稿・仕様を修正した場合は新しい作業IDを使う。既存キューの編集は取得したファイルSHAを使って競合を防ぐ。仕様全体は [まいにゅーぎあー公開・リライトのREADME](../mynewgear-editorial/README.md) を参照。
@@ -36,7 +38,7 @@
 | まいにゅーぎあー | `mynewgear:main` の `articles/conoha-jobs.json`。従来のGitHub入稿は `conoha-intake:mynewgear-intake` | 既存3投稿の更新、本文画像追加、アイキャッチ登録、Pochipp・計測形式を持つリンクを実機確認済み。ゼロから投稿を作る `create`、画像の置換、個別ASPの設定、障害時の本番復元は実機未検証。 |
 | トランクルームナビ | `trunkroom-growth:trunkroom-intake` の `inbox/<作業ID>/article.json` など | 過去にGitHub経由の下書き入稿と画像ジョブを確認。既存の公開フローは [共通運用資料](chat-work-conoha-publishing.md) を参照。今回のまいにゅーぎあー向け更新処理は適用対象外。 |
 | みんなの期待値 | `conoha-intake:minna-intake` の `inbox/<作業ID>/article.json` など | 既存の入稿・公開経路を利用。今回の作業では新規公開・既存記事更新の実機確認を追加していない。 |
-| 共通運用 | `conoha-automation` はコード・運用資料。サイト別の入稿ブランチに作業を登録 | 3サイトを横断して新しい編集ジョブを発行する共通キュー、今回の編集ジョブのSheets反映は未実装。従来のサイト別 intake は別機能として存続。 |
+| 共通運用 | `conoha-automation` はコード・運用資料。サイト別の入稿ブランチに作業を登録 | 3サイト共通編集キューとSheets転記はPR #6で候補版を実装済み。本番有効化・実機検証は未完了。従来のサイト別 intake は別機能として存続。 |
 
 従来の新規入稿パッケージには `article.json` と本文・必要画像を含める。既存経路の公開判断は `publication: {"mode":"auto","review":"passed"}` を使う。今回導入した `articles/conoha-jobs.json` はこのmanifestと異なる。
 
