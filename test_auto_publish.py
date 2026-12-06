@@ -22,8 +22,10 @@ class AutoPublishTests(unittest.TestCase):
     def test_explicit_final_intent(self):
         self.assertTrue(eligible("minna", {"publish_enabled": True}, "release-example", package()))
         self.assertFalse(eligible("minna", {}, "example", package(auto_publish=False)))
+        self.assertTrue(eligible("mynewgear", {"publish_enabled": True}, "release-example", package(site="mynewgear")))
         for site, settings, name, data in [
             ("mynewgear", {"publish_enabled": True}, "release-example", package()),
+            ("trunkroom", {"publish_enabled": True}, "release-example", package(site="trunkroom")),
             ("minna", {}, "release-example", package()),
             ("minna", {"publish_enabled": True}, "release-test-example", package()),
             ("minna", {"publish_enabled": True}, "example", package()),
