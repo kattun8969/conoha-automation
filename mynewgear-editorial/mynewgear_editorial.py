@@ -290,7 +290,13 @@ def run(home, execute, job_id, recovery, site="mynewgear", private=False):
                 failures += 1
                 continue
             attempts = previous.get("attempts", 0)
-            if previous.get("quarantined") and job_id is None:
+            if previous.get("quarantined") and not recovery:
+                # Manual --job is not an override: only explicit recovery may proceed.
+                receipt = {"time": datetime.now(timezone.utc).isoformat(), "job": job["id"],
+                           "revision": ref or "", "site": site, "status": "error",
+                           "reason": "job_quarantined", "attempts": attempts, "next": "review_job"}
+                print(json.dumps(receipt), flush=True)
+                failures += 1
                 continue
             try:
                 result = submit(home, user, state, github, ref, master, job, execute, recovery, site, private)
@@ -305,7 +311,7 @@ def run(home, execute, job_id, recovery, site="mynewgear", private=False):
                 action = "review_job" if not ok else "confirmed"
                 terminal = result["status"] in {"recovery_required", "verification_failed_restored"}
                 receipt.update(attempts=attempts, next=action, job_sha=fingerprint,
-                               quarantined=not ok and (attempts >= 3 or terminal))
+                               quarantined=not ok and (attempts >= 2 or terminal))
                 write_job_receipt(receipt_path, receipt)
             print(json.dumps(receipt, ensure_ascii=False), flush=True)
         return int(bool(failures))
