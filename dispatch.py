@@ -187,6 +187,11 @@ def run_item(site, base, item, github, ref):
 
 
 def main():
+    print("governance_migration_hold", flush=True)
+    return 77
+
+
+def _disabled_main():
     os.umask(0o077)
     home = Path.home()
     base = home / "automation-common"
