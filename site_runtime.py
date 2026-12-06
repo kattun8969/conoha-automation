@@ -186,6 +186,10 @@ class Site:
         raise ValueError("drive_page_limit")
 
     def wordpress(self, verb, payload):
+        # Migration hold: deny every WordPress mutation until a verified release
+        # integrates the canonical per-job authorization. Read-only check remains.
+        if verb != "check":
+            raise PermissionError("governance_migration_hold")
         path = (self.home / "public_html" / self.domain).resolve()
         if path.parent != (self.home / "public_html").resolve() or not (path / "wp-config.php").is_file():
             raise ValueError("wordpress_path")
