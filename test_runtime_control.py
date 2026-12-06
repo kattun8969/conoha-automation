@@ -15,9 +15,11 @@ class ControlTests(unittest.TestCase):
         data = {"schema": 1, "sites": {s: {"sha": "a"*40, "publish_enabled": s == "minna"} for s in control.SITES}}
         self.assertEqual(control.validate(data), data["sites"])
         data["sites"]["mynewgear"]["publish_enabled"] = True
+        self.assertEqual(control.validate(data), data["sites"])
+        data["sites"]["trunkroom"]["publish_enabled"] = True
         with self.assertRaises(ValueError):
             control.validate(data)
-        data["sites"]["mynewgear"]["publish_enabled"] = False
+        data["sites"]["trunkroom"]["publish_enabled"] = False
         data["sites"]["minna"]["sha"] = "main"
         with self.assertRaises(ValueError):
             control.validate(data)
