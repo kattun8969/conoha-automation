@@ -30,7 +30,12 @@ function mng_save($path, $data) {
 function mng_snapshot($id) {
     clean_post_cache($id);
     $post = get_post($id);
-    mng_require($post && $post->post_type === 'post', 'post_missing');
+    $top = ($GLOBALS['mng_request']['job']['action'] ?? '') === 'rewrite_top';
+    mng_require($post && $post->post_type === ($top ? 'page' : 'post'), 'post_missing');
+    if ($top) {
+        mng_require(get_option('show_on_front') === 'page' && (int) get_option('page_on_front') === $id,
+            'front_page_target_mismatch');
+    }
     return array_intersect_key($post->to_array(), array_flip(MNG_FIELDS)) + [
         'featured' => (int) get_post_thumbnail_id($id),
         'url' => $post->post_status === 'publish' ? get_permalink($id) : '',
@@ -362,6 +367,9 @@ function mng_public($id, $after, $proof) {
     if ($current['post_status'] === 'draft') return '';
     mng_require($current['post_status'] === 'publish', 'wordpress_readback_mismatch');
     $url = $current['url'];
+    if (($GLOBALS['mng_request']['job']['action'] ?? '') === 'rewrite_top') {
+        $url = home_url('/');
+    }
     mng_require(mng_https($url) && wp_parse_url($url, PHP_URL_HOST) === mng_domain(), 'public_url_invalid');
     require_once ABSPATH . 'wp-admin/includes/post.php';
     foreach ([false, true] as $fresh) {

@@ -45,18 +45,20 @@ def validate_job(job, site="mynewgear", private=False):
             raise ValueError("job_slug")
     action = job.get("action")
     post_id = job.get("post_id")
-    if (action not in ("create", "publish_draft", "rewrite", "edit_draft")
+    if (action not in ("create", "publish_draft", "rewrite", "edit_draft", "rewrite_top")
             or (action == "create" and post_id is not None)
             or (action != "create" and (type(post_id) is not int or post_id < 1 or post_id in PROTECTED.get(site, set())))):
         raise ValueError("job_target")
     if private:
-        if action not in ("rewrite", "edit_draft"):
+        if action not in ("rewrite", "edit_draft", "rewrite_top"):
             raise ValueError("private_action_not_allowed")
-        if action == "rewrite" and job.get("approved") is not True:
+        if action in ("rewrite", "rewrite_top") and job.get("approved") is not True:
             raise ValueError("rewrite_approval_required")
         if action == "edit_draft" and (post_id != VALIDATION_POSTS[site] or job["slug"] != f"ops-smoke-20261205-{site}"):
             raise ValueError("validation_draft_required")
-    elif action == "edit_draft" or "approved" in job:
+        if action == "rewrite_top" and (not job.get("section") or "title" in job):
+            raise ValueError("top_section_required")
+    elif action in ("edit_draft", "rewrite_top") or "approved" in job:
         raise ValueError("private_queue_required")
     if site != "mynewgear" and (job.get("products") or "title" in job
                                 or (job.get("body") and not job.get("section"))):
@@ -92,7 +94,7 @@ def validate_job(job, site="mynewgear", private=False):
             raise ValueError("job_" + field)
     if "require_affiliate" in job and type(job["require_affiliate"]) is not bool:
         raise ValueError("job_affiliate")
-    if action in ("rewrite", "edit_draft") and not (job.get("body") or replacements or job.get("featured_image") or job.get("products") or job.get("direct_links")):
+    if action in ("rewrite", "edit_draft", "rewrite_top") and not (job.get("body") or replacements or job.get("featured_image") or job.get("products") or job.get("direct_links")):
         raise ValueError("empty_rewrite")
     return job
 
@@ -221,7 +223,7 @@ def private_github(home, site, config):
     return github
 
 
-def run(home, execute, job_id, recovery, site="mynewgear", private=False):
+def run(home, execute, job_id, recovery, site="mynewgear", private=False, dispatch_ref=None):
     if site != "mynewgear" and not private:
         raise ValueError("private_queue_required")
     cfg = home / (site + "-system/config")
@@ -256,10 +258,10 @@ def run(home, execute, job_id, recovery, site="mynewgear", private=False):
                 github = private_github(home, site, cfg)
             else:
                 github = GitHub(cfg / "github-intake.token")
-            ref = github.get("/commits/main").get("sha")
+            ref = dispatch_ref or github.get("/commits/main").get("sha")
             if not isinstance(ref, str) or not re.fullmatch(r"[a-f0-9]{40}", ref):
                 raise ValueError("github_ref")
-            root = f"editorial/{site}" if private else ""
+            root = (f"dispatch/editorial/{site}" if dispatch_ref else f"editorial/{site}") if private else ""
             queue = json.loads(github.file(f"{root}/jobs.json" if private else QUEUE, ref, 65_536))
             if queue.get("schema") != 1 or queue.get("site") != site or not isinstance(queue.get("jobs"), list):
                 raise ValueError("queue_schema")
@@ -347,6 +349,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--job")
+    parser.add_argument("--dispatch-ref")
     parser.add_argument("--site", choices=DOMAINS, default="mynewgear")
     parser.add_argument("--private-queue", action="store_true")
     parser.add_argument("--home", type=Path, default=Path.home())
@@ -354,8 +357,10 @@ def main():
     modes.add_argument("--verify", dest="recovery", action="store_const", const="verify")
     modes.add_argument("--restore", dest="recovery", action="store_const", const="restore")
     args = parser.parse_args()
+    if args.dispatch_ref and (not args.private_queue or not args.job or args.recovery):
+        parser.error("--dispatch-ref requires a single private queue job")
     try:
-        return run(args.home.resolve(), args.execute, args.job, args.recovery, args.site, args.private_queue)
+        return run(args.home.resolve(), args.execute, args.job, args.recovery, args.site, args.private_queue, args.dispatch_ref)
     except (OSError, ValueError, RuntimeError, KeyError) as exc:
         print(json.dumps({"status": "error", "reason": error_code(exc)}))
         return 1

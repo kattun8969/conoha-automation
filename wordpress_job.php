@@ -19,7 +19,7 @@ function conoha_snapshot($post) {
         $post->post_title, $post->post_name, $post->post_content, (int) get_post_thumbnail_id($post->ID)
     ]));
 }
-if ($mode === 'publish') {
+if (in_array($mode, ['publish', 'verify_release'], true)) {
     if (!current_user_can('publish_posts')) conoha_fail('publish_permission');
     $post = get_post((int) $input['id']);
     if (!$post || $post->post_type !== 'post' || !in_array($post->post_status, ['draft', 'publish'], true)
@@ -27,7 +27,13 @@ if ($mode === 'publish') {
         || !hash_equals($input['snapshot'], conoha_snapshot($post))) {
         conoha_fail('draft_changed');
     }
+    if (isset($input['expected_slug']) && $post->post_name !== $input['expected_slug']) {
+        conoha_fail('post_slug_mismatch');
+    }
+    if ($mode === 'verify_release' && $post->post_status !== 'publish') conoha_fail('publication_state_changed');
     if ($post->post_status === 'draft') {
+        require_once ABSPATH . 'wp-admin/includes/post.php';
+        if (wp_check_post_lock($post->ID)) conoha_fail('wordpress_editor_lock');
         $id = wp_update_post(['ID' => $post->ID, 'post_status' => 'publish'], true);
         if (is_wp_error($id)) conoha_fail('publish_failed');
     }

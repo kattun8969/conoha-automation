@@ -309,9 +309,9 @@ class Site:
     def github_inbox(self):
         return GitHubInbox(self.config / "github-intake.token", self.name)
 
-    def ingest_github(self, limit, target):
-        inbox = self.github_inbox()
-        packages = inbox.packages()
+    def ingest_github(self, limit, target, *, inbox=None, packages=None):
+        inbox = inbox if inbox is not None else self.github_inbox()
+        packages = inbox.packages() if packages is None else packages
         if target is not None:
             if target not in packages:
                 raise ValueError("expected_github_package_missing")
@@ -408,14 +408,17 @@ class Site:
             result["github_errors"] = errors
         return result
 
-    def publish_final(self, sha):
+    def publish_final(self, sha, *, expected_slug=None):
         # A persisted draft receipt is written before publishing. On a retry,
         # publish accepts the same already-published snapshot, never a new post.
         if self.name != "minna" or self.settings.get("publish_enabled") is not True:
             raise ValueError("auto_publish_disabled")
         receipt_path = self.state / f"{sha}.json"
         receipt = json.loads(receipt_path.read_bytes())
-        result = self.wordpress("publish", {**receipt, "sha": sha, "domain": self.domain})
+        payload = {**receipt, "sha": sha, "domain": self.domain}
+        if expected_slug is not None:
+            payload["expected_slug"] = expected_slug
+        result = self.wordpress("publish", payload)
         if (result.get("id") != receipt["id"] or result.get("status") != "publish"
                 or result.get("snapshot") != receipt["snapshot"]):
             raise ValueError("invalid_publish_receipt")

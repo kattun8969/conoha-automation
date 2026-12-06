@@ -109,3 +109,28 @@ launcher="$HOME/automation-common/bin/conoha-release.sh"
 同じ入力のslug衝突は最初の失敗で自動処理から外す。他の失敗は同一入力で3回に達すると自動処理から外す。WPの対象を照合してから入力を修正すると次のcronで改めて処理される。一時的な通信障害が解消したあとに同じ入力を処理する場合は、実機で入稿IDを明示して実行する。古い原稿を既存記事の更新指示として再投入するとslug衝突になる。
 
 通常チャットからは管理シートを読み、`ConoHa v1 <site>` の `job:ingest` 行と `ConoHa work <site>` の個別行を確認する。実機のstdout、ローカルジャーナル、同期ログの全文はConoHaの認証済み環境で確認する。新しい版で実行されたcronの行には `release` が追加される。
+
+## 通常チャットからの即時実行（Issue #8）
+
+GitHubの書き込みが使える通常チャットは、非公開の `kattun8969/conoha-intake` の `main` に原稿をストックし、`dispatch/jobs.json`（`{"schema":1,"jobs":[]}`）へ作業を登録する。ConoHaがこのファイルを毎分取得する。GitHubの書き込みと既存Sheetsの読み取りに対応するチャットが必要。公開HTTP API、GitHub Actions、Workによる定期実行は使わない。原稿、画像、承認済み広告マスター、参照先を揃えてから作業を登録する。
+
+共通フィールドは `id`（`now-` から始まる固有ID、90文字まで）、`site`（`trunkroom`、`mynewgear`、`minna`）、`operation`、`attempt`（初回1）とする。作業IDは全サイト共通で再利用しない。同時登録は最新のファイルSHAで競合を検知し、既存の未完了行を保存する。処理済み行は、台帳の結果を確認してからキューから除ける。
+
+| operation | 追加フィールド | 実行と承認 |
+| --- | --- | --- |
+| `intake` | `package`、`package_sha`、`slug` | サイト別の既存非公開入稿ブランチに用意したパッケージを下書きに入稿。 |
+| `publish_new` | `package`、`package_sha`、`slug`、`approved:true` | 公開承認を確認し、`release-` パッケージに `auto_publish:true` と `publication:{"mode":"auto","review":"passed"}` を指定。現在の本番設定では `minna` のみ。 |
+| `publish_draft` | `package_sha`、`post_id`、`slug`、`approved:true` | 既存入稿台帳に記録された下書きを承認後に公開。読み戻し時の下書きと一致する場合だけ実行。現在の本番設定では `minna` のみ。 |
+| `edit` | `job` | 同じコミットの `dispatch/editorial/<site>/jobs.json` にある編集作業ID。本文・画像・正式広告リンクの変更は従来の編集形式で登録する。 |
+
+`package_sha` はGitHubのblob SHAや本文SHAではなく、`GitHubInbox.ready_zip` が生成する固定メタデータのZIPのSHA-256。既存下書きでは入稿台帳から取得し、新規では同関数で検証済みの入稿ファイルから算出する。入稿庫に置いた新規公開原稿は従来の入稿cronから先に処理されることもある。同じ原稿の同じ投稿が公開済みなら読み戻して照合する。
+
+編集キューの形式は `{"schema":1,"site":"minna","jobs":[...]}`。編集素材は `editorial/<site>/<slug>/` の対象フォルダに置き、参照は `path` とGit blob SHAを指定する。広告マスターは `dispatch/editorial/<site>/product-master.json` に置く。既存公開記事は `rewrite` と `approved:true`、検証用下書きは `edit_draft` を指定する。固定ページのTOPを更新する場合は `rewrite_top`、`approved:true`、実際の固定ページID・slugと本文 `section` を指定する。最新の投稿を表示するTOPやテーマから構成する部分はこの形式の対象外。
+
+既存管理シートの `ConoHa work <site>` で作業IDを検索して、状態、実行日時、試行回数、投稿ID、WordPress状態、公開URLまたは次の操作、エラーを取得する。サイトが停止中やリリース切り替え中なら次の巡回まで待つ。エラー時は原因を直し、既存行の `attempt` を1増やす。編集指示自体を修正した場合は新しい `edit-` IDを作成して参照を変更する。成功済みの作業IDを再登録しても実行回数は増えない。公開URLとIDが確認できるまで依頼者に公開済みとは報告しない。管理シートに出ない詳細はConoHaの認証済み環境で確認する。
+
+ConoHaのcronに次のコマンドを毎分で1件登録する。既存cronの登録は保持する。先に `dispatch/jobs.json` を空で作成して固定リリースを適用し、毎分ジョブの登録後、検証用の作業を投入して台帳を読み戻す。
+
+```sh
+cd "$HOME/minna-system/common-releases/current" && ./venv/bin/python dispatch.py >> "$HOME/automation-common/logs/dispatch-current.log" 2>&1
+```
