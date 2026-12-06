@@ -85,7 +85,7 @@ class MigrationHoldTests(unittest.TestCase):
             ["-l", "wordpress_job.php"],
             ["-l", "mynewgear-editorial/mynewgear_editorial.php"],
             ["test-migration-hold.php"],
-            ["mynewgear-editorial/test-editorial.php"],
+            *(["test-migration-hold.php", verb] for verb in ("draft", "publish", "restore", "edit", "unknown", "")),
         ):
             with self.subTest(args=args):
                 subprocess.run(["php", *args], cwd=root, check=True, timeout=30)

@@ -21,11 +21,6 @@ if (isset($argv[1])) {
     });
     exit(0);
 }
-foreach (['draft', 'publish', 'restore', 'edit', 'unknown', ''] as $verb) {
-    // Each include gets a new PHP process to avoid redeclaring helper functions.
-    passthru(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' ' . escapeshellarg($verb), $status);
-    if ($status !== 0) throw new RuntimeException('hold_child_failed');
-}
 define('WP_CLI', true);
 expect_hold(static function () {
     require __DIR__ . '/mynewgear-editorial/mynewgear_editorial.php';
