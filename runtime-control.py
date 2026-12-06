@@ -42,7 +42,7 @@ def validate(doc):
         if (set(spec) != {"sha", "publish_enabled"} or
                 not isinstance(spec["sha"], str) or not SHA.fullmatch(spec["sha"]) or
                 type(spec["publish_enabled"]) is not bool or
-                (site != "minna" and spec["publish_enabled"])):
+                (site == "trunkroom" and spec["publish_enabled"])):
             raise ValueError("invalid site control")
     return doc["sites"]
 
