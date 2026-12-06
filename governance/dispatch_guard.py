@@ -14,6 +14,14 @@ def permitted(raw: str, repo: str, issue: int) -> bool:
         matches = [x for x in items if isinstance(x, dict)
                    and x.get("repo") == repo and type(x.get("issue")) is int
                    and x["issue"] == issue]
+        if len(matches) != 1:
+            return False
+        checks = matches[0].get("restart_checks")
+        if not isinstance(checks, dict) or any(checks.get(k) is not True for k in (
+                "production_verified", "requirements_verified", "authorization_verified")):
+            return False
+        if q.get("runtime_deployment_verified") is not True or q.get("owner_restart_approved") is not True:
+            return False
         return (len(matches) == 1
                 and matches[0].get("dispatch_enabled") is True
                 and matches[0].get("status") == "ready")
