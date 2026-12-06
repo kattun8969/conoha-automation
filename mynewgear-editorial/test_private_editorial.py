@@ -43,13 +43,14 @@ class PrivateEditorialTests(unittest.TestCase):
             settings.write_text(json.dumps({"mode": "active", "wp_user_id": 1, "editorial_private_enabled": True}))
             github.return_value.get.side_effect = lambda path: {"visibility": "private"} if not path else {"sha": "b" * 40}
             github.return_value.file.return_value = json.dumps({"schema": 1, "site": "minna", "jobs": [self.job]})
-            for _ in range(3):
+            for _ in range(2):
                 self.assertEqual(run(home, True, None, None, "minna", True), 1)
-            self.assertEqual(run(home, True, None, None, "minna", True), 0)
-            self.assertEqual(submit.call_count, 3)
+            self.assertEqual(run(home, True, None, None, "minna", True), 1)
+            self.assertEqual(run(home, True, "edit-case-v1", None, "minna", True), 1)
+            self.assertEqual(submit.call_count, 2)
             path = home / "minna-system/common-runtime-state/editorial/receipts/edit-case-v1.json"
             receipt = json.loads(path.read_bytes())
-            self.assertEqual(receipt["attempts"], 3)
+            self.assertEqual(receipt["attempts"], 2)
             self.assertTrue(receipt["quarantined"])
-            self.assertEqual(rows_from_log([json.dumps(receipt)], "minna")[0][3], 3)
+            self.assertEqual(rows_from_log([json.dumps(receipt)], "minna")[0][3], 2)
             self.assertEqual(rows_from_log([json.dumps(receipt)], "trunkroom"), [])
