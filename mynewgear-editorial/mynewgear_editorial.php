@@ -1,6 +1,10 @@
 <?php
 // WP-CLI only. Load the normal site plugins so Pochipp uses the site's own settings.
-const MNG_DOMAIN = 'mynewgear.cyou';
+const MNG_DOMAINS = ['mynewgear' => 'mynewgear.cyou', 'trunkroom' => 'trunkroom-navi.click', 'minna' => 'kajiplus.info'];
+
+function mng_domain() {
+    return MNG_DOMAINS[$GLOBALS['mng_request']['site'] ?? 'mynewgear'] ?? '';
+}
 const MNG_FIELDS = ['post_title', 'post_name', 'post_content', 'post_status'];
 
 function mng_require($condition, $reason) {
@@ -202,8 +206,8 @@ function mng_media($assets, $apply) {
             $path = get_attached_file($id);
             mng_require($path && is_file($path) && get_post_meta($id, '_mng_source_sha', true) === $sha, 'media_conflict');
         }
-        $url = $id ? wp_get_attachment_url($id) : 'https://' . MNG_DOMAIN . '/wp-content/uploads/' . $slug . '.' . $data['ext'];
-        mng_require(mng_https($url) && wp_parse_url($url, PHP_URL_HOST) === MNG_DOMAIN, 'invalid_media_url');
+        $url = $id ? wp_get_attachment_url($id) : 'https://' . mng_domain() . '/wp-content/uploads/' . $slug . '.' . $data['ext'];
+        mng_require(mng_https($url) && wp_parse_url($url, PHP_URL_HOST) === mng_domain(), 'invalid_media_url');
         $media[$name] = ['id' => $id, 'url' => $url];
     }
     return $media;
@@ -325,7 +329,7 @@ function mng_equivalent($current, $target) {
 function mng_partial($current, $before, $after) {
     foreach ($current as $key => $value) {
         if ($key === 'url' && $after['url'] === '') {
-            if ($value === '' || (mng_https($value) && wp_parse_url($value, PHP_URL_HOST) === MNG_DOMAIN)) continue;
+            if ($value === '' || (mng_https($value) && wp_parse_url($value, PHP_URL_HOST) === mng_domain())) continue;
         }
         if ($value !== $before[$key] && $value !== $after[$key]) return false;
     }
@@ -356,7 +360,7 @@ function mng_public($id, $after, $proof) {
     $current = mng_snapshot($id);
     mng_require(mng_equivalent($current, $after) && $current['post_status'] === 'publish', 'wordpress_readback_mismatch');
     $url = $current['url'];
-    mng_require(mng_https($url) && wp_parse_url($url, PHP_URL_HOST) === MNG_DOMAIN, 'public_url_invalid');
+    mng_require(mng_https($url) && wp_parse_url($url, PHP_URL_HOST) === mng_domain(), 'public_url_invalid');
     require_once ABSPATH . 'wp-admin/includes/post.php';
     foreach ([false, true] as $fresh) {
         $response = wp_safe_remote_get($fresh ? add_query_arg('mng_verify', $proof['marker'], $url) : $url, [
@@ -403,8 +407,8 @@ function mng_restore($path, $record) {
 }
 
 function mng_job($request) {
-    mng_require(wp_parse_url(home_url(), PHP_URL_HOST) === MNG_DOMAIN
-        && wp_parse_url(site_url(), PHP_URL_HOST) === MNG_DOMAIN, 'site_mismatch');
+    mng_require(mng_domain() !== '' && wp_parse_url(home_url(), PHP_URL_HOST) === mng_domain()
+        && wp_parse_url(site_url(), PHP_URL_HOST) === mng_domain(), 'site_mismatch');
     mng_require(current_user_can('publish_posts') && current_user_can('unfiltered_html'), 'wordpress_user_capability');
     $job = $request['job'];
     $operation = $request['operation'];
