@@ -345,6 +345,11 @@ def error_code(exc):
 
 
 def main():
+    print(json.dumps({"status": "governance_migration_hold"}))
+    return 77
+
+
+def _disabled_main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--execute", action="store_true")
