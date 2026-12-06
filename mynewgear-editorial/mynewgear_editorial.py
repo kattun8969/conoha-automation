@@ -54,8 +54,8 @@ def validate_job(job, site="mynewgear", private=False):
             raise ValueError("private_action_not_allowed")
         if action in ("rewrite", "rewrite_top") and job.get("approved") is not True:
             raise ValueError("rewrite_approval_required")
-        if action == "edit_draft" and (post_id != VALIDATION_POSTS[site] or job["slug"] != f"ops-smoke-20261205-{site}"):
-            raise ValueError("validation_draft_required")
+        if action == "edit_draft" and job.get("approved") is not True:
+            raise ValueError("draft_edit_authorization_required")
         if action == "rewrite_top" and (not job.get("section") or "title" in job):
             raise ValueError("top_section_required")
     elif action in ("edit_draft", "rewrite_top") or "approved" in job:
