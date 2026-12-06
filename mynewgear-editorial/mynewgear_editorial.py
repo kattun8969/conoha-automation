@@ -60,9 +60,11 @@ def validate_job(job, site="mynewgear", private=False):
             raise ValueError("top_section_required")
     elif action in ("edit_draft", "rewrite_top") or "approved" in job:
         raise ValueError("private_queue_required")
-    if site != "mynewgear" and (job.get("products") or "title" in job
-                                or (job.get("body") and not job.get("section"))):
-        raise ValueError("cross_site_section_or_media_only")
+    if site != "mynewgear" and job.get("products"):
+        raise ValueError("cross_site_product_master_not_supported")
+    if site != "mynewgear" and ("title" in job or (job.get("body") and not job.get("section"))):
+        if not (private and action in ("rewrite", "edit_draft") and job.get("approved") is True):
+            raise ValueError("cross_site_edit_authorization_required")
     if private and not job["id"].startswith("edit-"):
         raise ValueError("private_editorial_id_prefix")
     if action == "create" and not str(job.get("title", "")).strip():
