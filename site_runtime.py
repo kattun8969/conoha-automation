@@ -544,6 +544,9 @@ def main():
     p.add_argument("--start")
     p.add_argument("--end")
     args = p.parse_args()
+    if args.task not in {"check", "report"}:
+        print(json.dumps({"status": "governance_migration_hold", "task": args.task}))
+        return 77
     if args.period or args.start is not None or args.end is not None:
         if args.task != "report":
             p.error("period and dates require report")
@@ -605,7 +608,7 @@ def main():
 if __name__ == "__main__":
     import sys
     status = main()
-    if len(sys.argv) == 3 and sys.argv[2] == "ingest" and sys.argv[1] in SITES:
+    if status == 0 and len(sys.argv) == 3 and sys.argv[2] == "ingest" and sys.argv[1] in SITES:
         site = Site(Path.home(), sys.argv[1])
         base = site.home / "automation-common"
         if (site.settings.get("mode") == "active" and site.settings.get("editorial_private_enabled", True)
