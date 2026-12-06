@@ -50,8 +50,8 @@
 | サイト | 既存の通常チャット経路 | 実装・検証の範囲 |
 | --- | --- | --- |
 | まいにゅーぎあー | `mynewgear:main` の `articles/conoha-jobs.json`。従来のGitHub入稿は `conoha-intake:mynewgear-intake` | 既存3投稿の更新、本文画像追加、アイキャッチ登録、Pochipp・計測形式を持つリンクを実機確認済み。ゼロから投稿を作る `create`、画像の置換、個別ASPの設定、障害時の本番復元は実機未検証。 |
-| トランクルームナビ | `trunkroom-growth:trunkroom-intake` の `inbox/<作業ID>/article.json` など | 過去にGitHub経由の下書き入稿と画像ジョブを確認。既存の公開フローは [共通運用資料](chat-work-conoha-publishing.md) を参照。今回のまいにゅーぎあー向け更新処理は適用対象外。 |
-| みんなの期待値 | `conoha-intake:minna-intake` の `inbox/<作業ID>/article.json` など | 既存の入稿・公開経路を利用。今回の作業では新規公開・既存記事更新の実機確認を追加していない。 |
+| トランクルームナビ | `trunkroom-growth:trunkroom-intake` の `inbox/<作業ID>/article.json` など | GitHub経由の画像付き下書き2698を実機確認済み。既存の公開フローは [共通運用資料](chat-work-conoha-publishing.md) を参照。今回のまいにゅーぎあー向け更新処理は適用対象外。 |
+| みんなの期待値 | `conoha-intake:minna-intake` の `inbox/<作業ID>/article.json` など | 既存の入稿・公開経路を利用。画像付き新規下書き471の実機入稿と作業ID・試行回数のSheets反映を確認済み。共通編集キューによる既存記事更新は本番検証待ち。 |
 | 共通運用 | `conoha-automation` はコード・運用資料。サイト別の入稿ブランチに作業を登録 | 3サイト共通編集キューとSheets転記はPR #6で候補版を実装済み。本番有効化・実機検証は未完了。従来のサイト別 intake は別機能として存続。 |
 
 従来の新規入稿パッケージには `article.json` と本文・必要画像を含める。既存経路の公開判断は `publication: {"mode":"auto","review":"passed"}` を使う。今回導入した `articles/conoha-jobs.json` はこのmanifestと異なる。
