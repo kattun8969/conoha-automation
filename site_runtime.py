@@ -367,6 +367,9 @@ def main():
         with (locks / "jobs.lock").open("a") as existing, (site.state / "run.lock").open("a") as site_lock:
             fcntl.flock(existing, fcntl.LOCK_EX)
             fcntl.flock(site_lock, fcntl.LOCK_EX)
+            if args.task in {"ingest", "publish"}:
+                print(json.dumps({"status": "governance_migration_hold", "site": site.name, "task": args.task}))
+                return 1
             if args.task in {"ingest", "report", "publish"}:
                 allowed = {"off": (), "monitor": ("report",), "active": ("report", "ingest", "publish")}
                 if ((base / "PAUSE").exists() or (base / f"PAUSE-{site.domain}").exists()
