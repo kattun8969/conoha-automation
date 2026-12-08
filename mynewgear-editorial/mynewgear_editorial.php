@@ -288,6 +288,18 @@ function mng_plan($request, $before, $apply) {
     $replacement_urls = [];
     foreach ($job['replace_images'] ?? [] as $url => $file) $replacement_urls[$url] = $media[$file]['url'];
     $piece = $patch ?? '';
+    if (mng_domain() === 'kajiplus.info' && $job['action'] === 'rewrite_top'
+        && $section === 'industry-news' && ($job['approved'] ?? false) === true
+        && trim($piece) === '<section id="industry-news">MINNA_DYNAMIC_NEWS</section>') {
+        $term = get_term_by('slug', 'industry-news', 'category');
+        mng_require($term && !is_wp_error($term), 'news_category_missing');
+        $attrs = wp_json_encode(['postsToShow'=>5,'displayPostDate'=>true,'order'=>'desc','orderBy'=>'date',
+            'categories'=>[['id'=>(int)$term->term_id]]]);
+        $piece = '<!-- wp:html --><section id="industry-news"><h2>業界ニュース</h2><!-- /wp:html -->'
+            . "\n<!-- wp:latest-posts " . $attrs . " /-->\n"
+            . '<!-- wp:html --><p><a href="' . esc_url(get_category_link($term->term_id))
+            . '">ニュース一覧を見る</a></p></section><!-- /wp:html -->';
+    }
     foreach ($media as $filename => $image) $piece = str_replace('asset://' . $filename, $image['url'], $piece);
     mng_require(!str_contains($piece, 'asset://'), 'missing_body_asset');
     if ($cards) $piece = trim($piece) . "\n\n" . implode("\n\n", $cards);
