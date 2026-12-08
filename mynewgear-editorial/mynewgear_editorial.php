@@ -292,12 +292,27 @@ function mng_plan($request, $before, $apply) {
         && $section === 'industry-news' && ($job['approved'] ?? false) === true
         && trim($piece) === '<section id="industry-news">MINNA_DYNAMIC_NEWS</section>') {
         $term = get_term_by('slug', 'industry-news', 'category');
+        if (!$term && $apply) {
+            $created = wp_insert_term('業界ニュース', 'category', ['slug'=>'industry-news']);
+            $term = is_wp_error($created) ? get_term_by('slug','industry-news','category') : get_term($created['term_id'],'category');
+        }
+        if (!$term && !$apply) {
+            $term = (object)['term_id'=>0];
+        }
         mng_require($term && !is_wp_error($term), 'news_category_missing');
+        if ($apply) {
+            $news = get_post(481);
+            mng_require($news && $news->post_type === 'post' && $news->post_name === 'slot-news-20261208', 'news_post_mismatch');
+            if (!has_category((int)$term->term_id, 481)) {
+                $result = wp_set_post_categories(481, [(int)$term->term_id], true);
+                mng_require(!is_wp_error($result) && has_category((int)$term->term_id, 481), 'news_category_assignment_failed');
+            }
+        }
         $attrs = wp_json_encode(['postsToShow'=>5,'displayPostDate'=>true,'order'=>'desc','orderBy'=>'date',
             'categories'=>[['id'=>(int)$term->term_id]]]);
         $piece = '<!-- wp:html --><section id="industry-news"><h2>業界ニュース</h2><!-- /wp:html -->'
             . "\n<!-- wp:latest-posts " . $attrs . " /-->\n"
-            . '<!-- wp:html --><p><a href="' . esc_url(get_category_link($term->term_id))
+            . '<!-- wp:html --><p><a href="' . esc_url($term->term_id ? get_category_link($term->term_id) : home_url('/category/industry-news/'))
             . '">ニュース一覧を見る</a></p></section><!-- /wp:html -->';
     }
     foreach ($media as $filename => $image) $piece = str_replace('asset://' . $filename, $image['url'], $piece);
