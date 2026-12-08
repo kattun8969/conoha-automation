@@ -303,7 +303,19 @@ function mng_plan($request, $before, $apply) {
     }
     $body = mng_image_replacements($body, $job['replace_images'] ?? [], $media);
     mng_require(trim($body) !== '', 'empty_body');
-    $old_refs = mng_refs($old);
+    $news_top = mng_domain() === 'kajiplus.info' && $job['action'] === 'rewrite_top'
+        && $section === 'industry-news' && ($job['approved'] ?? false) === true;
+    if ($news_top) {
+        mng_require(preg_match_all($section_pattern, $old) === 1, 'news_section_not_found');
+        $removed = mng_refs(preg_replace($section_pattern, '', $old));
+        $old_refs = mng_refs($old);
+        $old_refs['links'] = array_values(array_filter($old_refs['links'], static function ($url) use ($removed) {
+            return in_array($url, $removed['links'], true)
+                || !preg_match('~^https://kajiplus\\.info/slot-news-[0-9]{8}(?:-[a-z0-9-]+)?/?$~D', $url);
+        }));
+    } else {
+        $old_refs = mng_refs($old);
+    }
     $new_refs = mng_refs($body);
     foreach (['links', 'images', 'embeds'] as $field) {
         $expected = $field === 'images'
