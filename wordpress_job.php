@@ -14,6 +14,20 @@ if ($mode === 'check') {
 if (!current_user_can('edit_posts') || !current_user_can('upload_files') || !current_user_can('unfiltered_html')) {
     conoha_fail('wordpress_user_capability');
 }
+function conoha_news_category($post) {
+    if (wp_parse_url(home_url(), PHP_URL_HOST) !== 'kajiplus.info' || $post->post_type !== 'post'
+        || !preg_match('/^slot-news-[0-9]{8}(?:-[a-z0-9-]+)?$/D', $post->post_name)) return;
+    $term = get_term_by('slug', 'industry-news', 'category');
+    if (!$term) {
+        $created = wp_insert_term('業界ニュース', 'category', ['slug'=>'industry-news']);
+        $term = is_wp_error($created) ? get_term_by('slug','industry-news','category') : get_term($created['term_id'],'category');
+    }
+    if (!$term || is_wp_error($term)) conoha_fail('news_category_missing');
+    if (!has_category((int)$term->term_id, $post->ID)) {
+        $result = wp_set_post_categories($post->ID, [(int)$term->term_id], true);
+        if (is_wp_error($result) || !has_category((int)$term->term_id, $post->ID)) conoha_fail('news_category_assignment_failed');
+    }
+}
 function conoha_snapshot($post) {
     return hash('sha256', serialize([
         $post->post_title, $post->post_name, $post->post_content, (int) get_post_thumbnail_id($post->ID)
@@ -30,6 +44,7 @@ if (in_array($mode, ['publish', 'verify_release'], true)) {
     if (isset($input['expected_slug']) && $post->post_name !== $input['expected_slug']) {
         conoha_fail('post_slug_mismatch');
     }
+    conoha_news_category($post);
     if ($mode === 'verify_release' && $post->post_status !== 'publish') conoha_fail('publication_state_changed');
     if ($post->post_status === 'draft') {
         require_once ABSPATH . 'wp-admin/includes/post.php';
@@ -111,4 +126,5 @@ if (!$post || $post->post_status !== 'draft' || $post->post_name !== $slug
     || (int) get_post_thumbnail_id($id) !== $thumbnail) {
     conoha_fail('draft_readback_mismatch');
 }
+conoha_news_category($post);
 conoha_reply(['id' => $id, 'snapshot' => conoha_snapshot($post), 'status' => 'draft']);
