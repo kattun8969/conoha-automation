@@ -37,7 +37,7 @@ def encode(value):
 def validate_job(job, site="mynewgear", private=False):
     if not isinstance(job, dict) or set(job) - {
         "id", "action", "slug", "post_id", "title", "body", "section", "products",
-        "assets", "featured_image", "replace_images", "direct_links", "require_affiliate", "approved"
+        "assets", "featured_image", "replace_images", "direct_links", "require_affiliate", "approved", "post_type"
     }:
         raise ValueError("job_schema")
     for name in ("id", "slug"):
@@ -45,6 +45,15 @@ def validate_job(job, site="mynewgear", private=False):
             raise ValueError("job_slug")
     action = job.get("action")
     post_id = job.get("post_id")
+    kind = job.get("post_type", "page" if action == "rewrite_top" else "post")
+    if kind not in ("post", "page", "minna_machine"):
+        raise ValueError("job_post_type")
+    if kind != "post" and (not private or job.get("approved") is not True or action not in ("rewrite", "edit_draft", "rewrite_top")):
+        raise ValueError("job_post_type_authorization")
+    if kind == "minna_machine" and site != "minna":
+        raise ValueError("job_post_type_site")
+    if action == "rewrite_top" and kind != "page":
+        raise ValueError("job_top_type")
     if (action not in ("create", "publish_draft", "rewrite", "edit_draft", "rewrite_top")
             or (action == "create" and post_id is not None)
             or (action != "create" and (type(post_id) is not int or post_id < 1 or post_id in PROTECTED.get(site, set())))):
