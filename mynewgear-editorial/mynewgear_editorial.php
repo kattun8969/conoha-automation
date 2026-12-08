@@ -31,7 +31,11 @@ function mng_snapshot($id) {
     clean_post_cache($id);
     $post = get_post($id);
     $top = ($GLOBALS['mng_request']['job']['action'] ?? '') === 'rewrite_top';
-    mng_require($post && $post->post_type === ($top ? 'page' : 'post'), 'post_missing');
+    $kind = $GLOBALS['mng_request']['job']['post_type'] ?? ($top ? 'page' : 'post');
+    mng_require(in_array($kind, ['post','page','minna_machine'], true), 'unsupported_post_type');
+    mng_require($kind !== 'minna_machine' || mng_domain() === 'kajiplus.info', 'site_post_type_mismatch');
+    mng_require($post && $post->post_type === $kind, 'post_missing');
+    if ($kind === 'page' && !$top) mng_require((int)get_option('page_on_front') !== $id, 'front_page_requires_rewrite_top');
     if ($top) {
         mng_require(get_option('show_on_front') === 'page' && (int) get_option('page_on_front') === $id,
             'front_page_target_mismatch');
@@ -47,8 +51,8 @@ function mng_find($job, $sha) {
     $slug = $job['slug'];
     $ids = array_map('intval', $wpdb->get_col($wpdb->prepare(
         "SELECT ID FROM {$wpdb->posts}
-         WHERE post_type IN ('post','page') AND post_name IN (%s,%s) LIMIT 3",
-        $slug, $slug . '__trashed'
+         WHERE post_type = %s AND post_name IN (%s,%s) LIMIT 3",
+        $job['post_type'] ?? ($job['action'] === 'rewrite_top' ? 'page' : 'post'), $slug, $slug . '__trashed'
     )));
     mng_require(!$wpdb->last_error && count($ids) <= 1, 'slug_conflict');
     $id = $job['post_id'] ?? ($ids[0] ?? 0);
