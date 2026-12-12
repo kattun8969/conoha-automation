@@ -68,3 +68,26 @@ class TestDispatch(TestCase):
                 package_operation(site, job)
                 self.assertEqual(site.publish_final.call_count, 1)
             self.assertFalse(site.settings["publish_enabled"])
+
+
+    def test_area_category_repair_is_site_and_post_scoped(self):
+        with TemporaryDirectory() as folder:
+            state = Path(folder)
+            sha = "a" * 64
+            receipt = {"id": 83, "status": "publish", "snapshot": "verified", "url": "https://trunkroom-navi.click/article/"}
+            (state / (sha + ".json")).write_text(json.dumps(receipt))
+            site = SimpleNamespace(name="trunkroom", domain="trunkroom-navi.click", state=state,
+                                   require_sheet=Mock(), wordpress=Mock(return_value={**receipt, "category": "area"}))
+            job = {"id": "now-category", "site": "trunkroom", "operation": "set_area_category", "attempt": 1,
+                   "package_sha": sha, "post_id": 83, "slug": "article", "approved": True}
+            validate(job)
+            for bad in ({**job, "site": "minna"}, {**job, "approved": False}, {**job, "extra": "x"}):
+                with self.assertRaises(ValueError):
+                    validate(bad)
+            with self.assertRaisesRegex(ValueError, "dispatch_category_target"):
+                package_operation(site, {**job, "post_id": 84})
+            site.wordpress.assert_not_called()
+            with patch("dispatch.verify_public"):
+                result = package_operation(site, job)
+            self.assertEqual(result["category"], "area")
+            site.wordpress.assert_called_once_with("set_area_category", {**receipt, "sha": sha, "domain": site.domain, "expected_slug": "article"})

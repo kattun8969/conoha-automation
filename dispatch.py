@@ -25,6 +25,7 @@ OPS = {
     "publish_new": {"package", "package_sha", "slug", "approved"},
     "publish_draft": {"package_sha", "slug", "post_id", "approved"},
     "edit": {"job"},
+    "set_area_category": {"package_sha", "slug", "post_id", "approved"},
 }
 COMMON = {"id", "site", "attempt", "operation"}
 SUCCESS = {"完了", "検証待ち"}
@@ -38,6 +39,8 @@ def validate(item):
     op = item.get("operation")
     if not isinstance(op, str) or op not in OPS or set(item) != COMMON | OPS[op]:
         raise ValueError("dispatch_schema")
+    if op == "set_area_category" and item["site"] != "trunkroom":
+        raise ValueError("dispatch_category_site")
     if type(item["attempt"]) is not int or not 1 <= item["attempt"] <= 20:
         raise ValueError("dispatch_attempt")
     for name in ("package", "slug", "job"):
@@ -90,7 +93,7 @@ def package_operation(site, item):
     site.require_sheet()
     sha = item["package_sha"]
     receipt_file = site.state / f"{sha}.json"
-    if item["operation"] != "publish_draft":
+    if item["operation"] not in {"publish_draft", "set_area_category"}:
         inbox, files = read_package(site, item)
         _, errors = site.ingest_github(1, item["package"], inbox=inbox, packages={item["package"]: files})
         if errors:
@@ -98,6 +101,15 @@ def package_operation(site, item):
     if not receipt_file.is_file():
         raise ValueError("package_receipt_missing")
     receipt = json.loads(receipt_file.read_bytes())
+    if item["operation"] == "set_area_category":
+        if site.name != "trunkroom" or receipt["id"] != item["post_id"] or item.get("approved") is not True or receipt["status"] != "publish":
+            raise ValueError("dispatch_category_target")
+        result = site.wordpress("set_area_category", {**receipt, "sha": sha, "domain": site.domain,
+                                                      "expected_slug": item["slug"]})
+        if result.get("id") != item["post_id"] or result.get("status") != "publish" or result.get("category") != "area":
+            raise ValueError("category_unverified")
+        verify_public(site.domain, result["url"], result["id"])
+        return result
     if item["operation"] == "publish_draft":
         if receipt["id"] != item["post_id"]:
             raise ValueError("dispatch_post_id_mismatch")
@@ -233,4 +245,5 @@ def main():
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
 

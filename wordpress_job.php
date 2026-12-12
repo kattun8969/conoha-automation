@@ -28,12 +28,40 @@ function conoha_news_category($post) {
         if (is_wp_error($result) || !has_category((int)$term->term_id, $post->ID)) conoha_fail('news_category_assignment_failed');
     }
 }
+// Existing regional category; do not create arbitrary taxonomy terms.
+function conoha_area_post($title) {
+    return wp_parse_url(home_url(), PHP_URL_HOST) === 'trunkroom-navi.click'
+        && preg_match('/駅周辺で安いトランクルームはどこ？料金比較＆おすすめ[0-9]+選/u', $title);
+}
+function conoha_area_category($post, $apply) {
+    if (!conoha_area_post($post->post_title) || $post->post_type !== 'post')
+        conoha_fail('area_post_required');
+    if (!current_user_can('edit_post', $post->ID)) conoha_fail('area_category_permission');
+    $term = get_term_by('slug', 'area', 'category');
+    if (!$term || is_wp_error($term)) conoha_fail('area_category_missing');
+    $wanted = (int) $term->term_id;
+    $default = (int) get_option('default_category');
+    $before = wp_get_post_categories($post->ID);
+    if (is_wp_error($before)) conoha_fail('area_category_read_failed');
+    $target = array_values(array_unique(array_merge(array_filter(array_map('intval', $before),
+        function ($id) use ($default, $wanted) { return $id !== $default || $id === $wanted; }), [$wanted])));
+    sort($target);
+    if ($apply) {
+        require_once ABSPATH . 'wp-admin/includes/post.php';
+        if (wp_check_post_lock($post->ID)) conoha_fail('wordpress_editor_lock');
+        $result = wp_set_post_categories($post->ID, $target, false);
+        if (is_wp_error($result)) conoha_fail('area_category_assignment_failed');
+    }
+    $after = array_map('intval', wp_get_post_categories($post->ID));
+    sort($after);
+    if ($after !== $target || !in_array($wanted, $after, true)) conoha_fail('area_category_unverified');
+}
 function conoha_snapshot($post) {
     return hash('sha256', serialize([
         $post->post_title, $post->post_name, $post->post_content, (int) get_post_thumbnail_id($post->ID)
     ]));
 }
-if (in_array($mode, ['publish', 'verify_release'], true)) {
+if (in_array($mode, ['publish', 'verify_release', 'set_area_category'], true)) {
     if (!current_user_can('publish_posts')) conoha_fail('publish_permission');
     $post = get_post((int) $input['id']);
     if (!$post || $post->post_type !== 'post' || !in_array($post->post_status, ['draft', 'publish'], true)
@@ -44,6 +72,15 @@ if (in_array($mode, ['publish', 'verify_release'], true)) {
     if (isset($input['expected_slug']) && $post->post_name !== $input['expected_slug']) {
         conoha_fail('post_slug_mismatch');
     }
+    if ($mode === 'set_area_category') {
+        if ($post->post_status !== 'publish' || !isset($input['expected_slug'])) conoha_fail('publication_state_changed');
+        conoha_area_category($post, true);
+        conoha_reply(['id' => $post->ID, 'snapshot' => $input['snapshot'], 'status' => 'publish', 'url' => get_permalink($post->ID), 'category' => 'area']);
+        return;
+    }
+    // New regional packages are assigned at intake. Refuse publication if the
+    // verified regional category is absent (including after a manual edit).
+    if (conoha_area_post($post->post_title)) conoha_area_category($post, $mode === 'publish');
     conoha_news_category($post);
     if ($mode === 'verify_release' && $post->post_status !== 'publish') conoha_fail('publication_state_changed');
     if ($post->post_status === 'draft') {
@@ -127,4 +164,6 @@ if (!$post || $post->post_status !== 'draft' || $post->post_name !== $slug
     conoha_fail('draft_readback_mismatch');
 }
 conoha_news_category($post);
+if (conoha_area_post($post->post_title)) conoha_area_category($post, true);
 conoha_reply(['id' => $id, 'snapshot' => conoha_snapshot($post), 'status' => 'draft']);
+
