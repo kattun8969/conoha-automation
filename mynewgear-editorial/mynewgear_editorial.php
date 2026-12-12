@@ -49,6 +49,9 @@ function mng_snapshot($id) {
 function mng_find($job, $sha) {
     global $wpdb;
     $slug = $job['slug'];
+    if (mng_domain() === 'kajiplus.info' && $job['action'] === 'rewrite_top' && ($job['post_id'] ?? 0) === 12 && $slug === 'minna-home') {
+        $slug = '%e3%81%bf%e3%82%93%e3%81%aa%e3%81%ae%e6%9c%9f%e5%be%85%e5%80%a4';
+    }
     $ids = array_map('intval', $wpdb->get_col($wpdb->prepare(
         "SELECT ID FROM {$wpdb->posts}
          WHERE post_type = %s AND post_name IN (%s,%s) LIMIT 3",
@@ -269,6 +272,58 @@ function mng_plan($request, $before, $apply) {
     $old = $before['post_content'];
     $patch = $request['body'];
     $section = $job['section'] ?? null;
+    // Site-specific, owner-approved repair: only the actual front page and designated marker.
+    if (mng_domain() === 'kajiplus.info' && $job['action'] === 'rewrite_top'
+        && ($job['post_id'] ?? 0) === 12 && $section === 'mh-top-repair'
+        && ($job['approved'] ?? false) === true
+        && trim($patch) === '<section id="mh-top-repair">MINNA_TOP_REPAIR_20261212</section>') {
+        $targets = [];
+        foreach (['magireco'=>459, 'akamater'=>474, 'blue-reflection'=>477, 'biohazard5'=>0] as $name=>$id) {
+            $target = $id ? get_post($id) : get_page_by_path($name, OBJECT, 'post');
+            mng_require($target && $target->post_type === 'post' && $target->post_name === $name 
+                && $target->post_status === 'publish', 'minna_target_missing');
+            $url = get_permalink($target);
+            mng_require(mng_https($url) && wp_parse_url($url, PHP_URL_HOST) === mng_domain(), 'minna_target_url');
+            $targets[$name] = wp_parse_url($url, PHP_URL_PATH);
+        }
+        $tags = new WP_HTML_Tag_Processor($old);
+        while ($tags->next_tag('A')) {
+            $href = $tags->get_attribute('href');
+            if (!is_string($href)) continue;
+            foreach (['/slot-machines/magireco/', home_url('/slot-machines/magireco/')] as $prefix) {
+                if ($href === $prefix || str_starts_with($href, $prefix . '#')) {
+                    $tags->set_attribute('href', $targets['magireco'] . substr($href, strlen($prefix)));
+                    break;
+                }
+            }
+        }
+        $old = $tags->get_updated_html();
+        $card = static function($url, $name, $terms, $date = '') {
+            return '<article class="mh-card" data-search="' . esc_attr($terms) . '"><a class="mh-card-main" href="' . esc_attr($url)
+                . '"><span class="mh-cover" aria-hidden="true">画像準備中</span><strong>' . esc_html($name) . '</strong></a>'
+                . ($date ? '<small>' . esc_html($date) . '</small>' : '') . '</article>';
+        };
+        foreach ([
+            'mh-new'=>[
+                ['akamater','Lアカマター','アカマター アカマスター','12月7日導入予定'],
+                ['blue-reflection','Lブルーリフレクション帝','ブルーリフレクション ブルリフ','12月21日導入予定']
+            ],
+            'mh-directory'=>[['biohazard5','スマスロ バイオハザード5','バイオ5 バイオハザード5','']]
+        ] as $panel=>$entries) {
+            $insert = '';
+            foreach ($entries as [$name,$title,$terms,$date]) {
+                if (!in_array($targets[$name], mng_refs($old)['links'], true)) {
+                    $insert .= $card($targets[$name], $title, $terms, $date);
+                }
+            }
+            if ($insert !== '') {
+                $pattern = '~(<section\\b[^>]*\\bid=["\']' . preg_quote($panel, '~') . '["\'][^>]*>\\s*<h2\\b[^>]*>.*?</h2>\\s*<div\\b[^>]*\\bclass=["\']mh-grid["\'][^>]*>)~s';
+                mng_require(preg_match_all($pattern, $old) === 1, 'minna_catalogue_structure');
+                $old = preg_replace_callback($pattern, static fn($m) => $m[1] . $insert, $old, 1);
+            }
+        }
+        $patch = '<section id="mh-top-repair" hidden><style>#mh-new .mh-grid{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x proximity;padding:0 0 10px;overscroll-behavior-x:contain}#mh-new .mh-card{flex:0 0 clamp(150px,45vw,176px);scroll-snap-align:start}#mh-new .mh-card[hidden]{display:none}.mh-card-main img,.mh-cover{background:#fff!important}</style></section>';
+    }
     $begin = $section ? '<!-- mng-editorial:' . $section . ':start -->' : '';
     $end = $section ? '<!-- mng-editorial:' . $section . ':end -->' : '';
     $section_pattern = $section ? '~' . preg_quote($begin, '~') . '.*?' . preg_quote($end, '~') . '~s' : null;
