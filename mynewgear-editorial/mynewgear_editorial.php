@@ -1,5 +1,6 @@
 <?php
 // WP-CLI only. Load the normal site plugins so Pochipp uses the site's own settings.
+require_once __DIR__ . '/minna-news-top.php';
 const MNG_DOMAINS = ['mynewgear' => 'mynewgear.cyou', 'trunkroom' => 'trunkroom-navi.click', 'minna' => 'kajiplus.info'];
 
 function mng_domain() {
@@ -272,6 +273,11 @@ function mng_plan($request, $before, $apply) {
     $old = $before['post_content'];
     $patch = $request['body'];
     $section = $job['section'] ?? null;
+    $news_top = mng_domain() === 'kajiplus.info' && $job['action'] === 'rewrite_top'
+        && ($job['post_id'] ?? 0) === 12 && $section === 'industry-news'
+        && ($job['approved'] ?? false) === true
+        && trim($patch ?? '') === '<section id="industry-news">MINNA_DYNAMIC_NEWS</section>';
+    $news_links = [];
     // Site-specific, owner-approved repair: only the actual front page and designated marker.
     if (mng_domain() === 'kajiplus.info' && $job['action'] === 'rewrite_top'
         && ($job['post_id'] ?? 0) === 12 && $section === 'mh-top-repair'
@@ -337,38 +343,47 @@ function mng_plan($request, $before, $apply) {
             mng_require(preg_match_all($section_pattern, $old) === 1, 'existing_section_conflict');
         }
     }
+    if ($news_top) {
+        mng_require(!$found, 'news_already_installed');
+        [$section_pattern] = minna_news_section($old);
+    }
     $outside = $section ? preg_replace($section_pattern, '', $old) : ($patch !== null ? '' : $old);
     [$cards, $product_ids, $tracking, $unconfirmed, $product_images] = mng_cards($job, $request['master'], $outside);
     $media = mng_media($request['asset_files'], $apply);
     $replacement_urls = [];
     foreach ($job['replace_images'] ?? [] as $url => $file) $replacement_urls[$url] = $media[$file]['url'];
     $piece = $patch ?? '';
-    if (mng_domain() === 'kajiplus.info' && $job['action'] === 'rewrite_top'
-        && $section === 'industry-news' && ($job['approved'] ?? false) === true
-        && trim($piece) === '<section id="industry-news">MINNA_DYNAMIC_NEWS</section>') {
+    if ($news_top) {
+        $news = get_post(481);
+        mng_require($news && $news->post_type === 'post' && $news->post_name === 'slot-news-20261208'
+            && $news->post_status === 'publish', 'news_post_mismatch');
         $term = get_term_by('slug', 'industry-news', 'category');
         if (!$term && $apply) {
             $created = wp_insert_term('業界ニュース', 'category', ['slug'=>'industry-news']);
             $term = is_wp_error($created) ? get_term_by('slug','industry-news','category') : get_term($created['term_id'],'category');
         }
-        if (!$term && !$apply) {
-            $term = (object)['term_id'=>0];
-        }
-        mng_require($term && !is_wp_error($term), 'news_category_missing');
+        if (!$term && !$apply) $term = (object)['term_id'=>0];
+        mng_require($term && !is_wp_error($term) && (!$apply || (int)$term->term_id > 0), 'news_category_missing');
+        $attrs = wp_json_encode(['postsToShow'=>5,'displayPostDate'=>true,'order'=>'desc','orderBy'=>'date',
+            'categories'=>[['id'=>(int)$term->term_id]]]);
+        $archive_url = $term->term_id ? get_category_link($term->term_id) : home_url('/category/industry-news/');
+        mng_require(is_string($archive_url) && mng_https($archive_url)
+            && wp_parse_url($archive_url, PHP_URL_HOST) === mng_domain(), 'news_archive_url_invalid');
+        $piece = minna_news_piece($old, $attrs, esc_url($archive_url));
         if ($apply) {
-            $news = get_post(481);
-            mng_require($news && $news->post_type === 'post' && $news->post_name === 'slot-news-20261208', 'news_post_mismatch');
             if (!has_category((int)$term->term_id, 481)) {
                 $result = wp_set_post_categories(481, [(int)$term->term_id], true);
                 mng_require(!is_wp_error($result) && has_category((int)$term->term_id, 481), 'news_category_assignment_failed');
             }
+            $latest = get_posts(['post_type'=>'post','post_status'=>'publish','numberposts'=>5,
+                'category'=>(int)$term->term_id,'orderby'=>'date','order'=>'DESC']);
+            foreach ($latest as $post) {
+                $url = get_permalink($post);
+                mng_require(mng_https($url) && wp_parse_url($url, PHP_URL_HOST) === mng_domain(), 'news_post_url_invalid');
+                $news_links[] = $url;
+            }
+            mng_require(count($news_links) > 0, 'news_category_empty');
         }
-        $attrs = wp_json_encode(['postsToShow'=>5,'displayPostDate'=>true,'order'=>'desc','orderBy'=>'date',
-            'categories'=>[['id'=>(int)$term->term_id]]]);
-        $piece = '<!-- wp:html --><section id="industry-news"><h2>業界ニュース</h2><!-- /wp:html -->'
-            . "\n<!-- wp:latest-posts " . $attrs . " /-->\n"
-            . '<!-- wp:html --><p><a href="' . esc_url($term->term_id ? get_category_link($term->term_id) : home_url('/category/industry-news/'))
-            . '">ニュース一覧を見る</a></p></section><!-- /wp:html -->';
     }
     foreach ($media as $filename => $image) $piece = str_replace('asset://' . $filename, $image['url'], $piece);
     mng_require(!str_contains($piece, 'asset://'), 'missing_body_asset');
@@ -385,19 +400,8 @@ function mng_plan($request, $before, $apply) {
     }
     $body = mng_image_replacements($body, $job['replace_images'] ?? [], $media);
     mng_require(trim($body) !== '', 'empty_body');
-    $news_top = mng_domain() === 'kajiplus.info' && $job['action'] === 'rewrite_top'
-        && $section === 'industry-news' && ($job['approved'] ?? false) === true;
-    if ($news_top) {
-        mng_require(preg_match_all($section_pattern, $old) === 1, 'news_section_not_found');
-        $removed = mng_refs(preg_replace($section_pattern, '', $old));
-        $old_refs = mng_refs($old);
-        $old_refs['links'] = array_values(array_filter($old_refs['links'], static function ($url) use ($removed) {
-            return in_array($url, $removed['links'], true)
-                || !preg_match('~^https://kajiplus\\.info/slot-news-[0-9]{8}(?:-[a-z0-9-]+)?/?$~D', $url);
-        }));
-    } else {
-        $old_refs = mng_refs($old);
-    }
+    if ($news_top) mng_require(preg_match_all($section_pattern, $old) === 1, 'news_section_not_found');
+    $old_refs = mng_refs($old);
     $new_refs = mng_refs($body);
     foreach (['links', 'images', 'embeds'] as $field) {
         $expected = $field === 'images'
@@ -420,7 +424,7 @@ function mng_plan($request, $before, $apply) {
         'rendered_images' => array_values(array_unique(array_merge($product_images,
             array_filter(array_diff($new_refs['images'], $old_refs['images']), 'mng_https')))),
         'added_links' => $links, 'affiliate_urls' => $tracking, 'affiliate_unconfirmed' => $unconfirmed,
-        'product_ids' => $product_ids,
+        'product_ids' => $product_ids, 'news_links' => $news_links,
     ]];
 }
 
@@ -476,8 +480,19 @@ function mng_public($id, $after, $proof) {
             'headers' => ['Cache-Control' => 'no-cache'],
         ]);
         if (!is_wp_error($response) && wp_remote_retrieve_response_code($response) === 200) {
-            $refs = mng_refs(wp_remote_retrieve_body($response));
-            if (in_array($proof['marker'], $refs['ids'], true)
+            $rendered = wp_remote_retrieve_body($response);
+            $refs = mng_refs($rendered);
+            $news_ok = true;
+            if (!empty($proof['news_links'])) {
+                $news_ok = preg_match_all('~<div\b[^>]*\sid=["\']industry-news["\'][^>]*>.*?</div>~is',
+                    $rendered, $panels) === 1;
+                if ($news_ok) {
+                    $tags = new WP_HTML_Tag_Processor($panels[0][0]);
+                    $news_ok = $tags->next_tag(['class_name'=>'wp-block-latest-posts'])
+                        && !array_diff($proof['news_links'], mng_refs($panels[0][0])['links']);
+                }
+            }
+            if ($news_ok && in_array($proof['marker'], $refs['ids'], true)
                 && !array_diff($proof['added_links'], $refs['links'])
                 && !array_diff($proof['affiliate_urls'], $refs['links'])
                 && !array_diff($proof['rendered_images'], $refs['images'])) break;
