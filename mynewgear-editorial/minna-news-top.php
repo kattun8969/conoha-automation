@@ -1,15 +1,25 @@
 <?php
 // Pure scoped transformation of the legacy Minna homepage news panel.
 function minna_news_section($html) {
-    $pattern = '~<section\b(?=[^>]*\sid=["\']mh-news["\'])[^>]*>(?:(?!<section\b).)*?</section\s*>~is';
-    if (preg_match_all($pattern, $html, $matches, PREG_OFFSET_CAPTURE) !== 1) {
-        throw new RuntimeException('minna_news_panel_missing_or_ambiguous');
+    // Find the one authored panel and count nested sections until its matching close.
+    preg_match_all('~</?section\b[^>]*>~i', $html, $tags, PREG_OFFSET_CAPTURE);
+    $starts = [];
+    foreach ($tags[0] as $i => [$tag, $offset]) {
+        if (preg_match('~^<section\b[^>]*\sid=["\']mh-news["\']~i', $tag)) $starts[] = $i;
     }
-    return [$pattern, $matches[0][0][0], $matches[0][0][1]];
+    if (count($starts) !== 1) throw new RuntimeException('minna_news_panel_missing_or_ambiguous');
+    $start = $tags[0][$starts[0]][1];
+    $depth = 0;
+    for ($i = $starts[0]; $i < count($tags[0]); $i++) {
+        [$tag, $offset] = $tags[0][$i];
+        $depth += str_starts_with($tag, '</') ? -1 : 1;
+        if ($depth === 0) return [substr($html, $start, $offset + strlen($tag) - $start), $start];
+    }
+    throw new RuntimeException('minna_news_panel_unbalanced');
 }
 
 function minna_news_piece($html, $attrs, $archive_url) {
-    [, $section, $offset] = minna_news_section($html);
+    [$section, $offset] = minna_news_section($html);
     if (preg_match('~\sid=["\']industry-news["\']~i', $html)
         || preg_match_all('~<h2\b[^>]*\sid=["\']minna-top-news["\'][^>]*>~i', $section) !== 1
         || preg_match('~<!--\s*/?wp:~i', $section)) {
