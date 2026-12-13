@@ -3,15 +3,25 @@
 // BEGIN MINNA NEWS TOP HELPER
 // Pure scoped transformation of the legacy Minna homepage news panel.
 function minna_news_section($html) {
-    $pattern = '~<section\b(?=[^>]*\sid=["\']mh-news["\'])[^>]*>(?:(?!<section\b).)*?</section\s*>~is';
-    if (preg_match_all($pattern, $html, $matches, PREG_OFFSET_CAPTURE) !== 1) {
-        throw new RuntimeException('minna_news_panel_missing_or_ambiguous');
+    // Find the one authored panel and count nested sections until its matching close.
+    preg_match_all('~</?section\b[^>]*>~i', $html, $tags, PREG_OFFSET_CAPTURE);
+    $starts = [];
+    foreach ($tags[0] as $i => [$tag, $offset]) {
+        if (preg_match('~^<section\b[^>]*\sid=["\']mh-news["\']~i', $tag)) $starts[] = $i;
     }
-    return [$pattern, $matches[0][0][0], $matches[0][0][1]];
+    if (count($starts) !== 1) throw new RuntimeException('minna_news_panel_missing_or_ambiguous');
+    $start = $tags[0][$starts[0]][1];
+    $depth = 0;
+    for ($i = $starts[0]; $i < count($tags[0]); $i++) {
+        [$tag, $offset] = $tags[0][$i];
+        $depth += str_starts_with($tag, '</') ? -1 : 1;
+        if ($depth === 0) return [substr($html, $start, $offset + strlen($tag) - $start), $start];
+    }
+    throw new RuntimeException('minna_news_panel_unbalanced');
 }
 
 function minna_news_piece($html, $attrs, $archive_url) {
-    [, $section, $offset] = minna_news_section($html);
+    [$section, $offset] = minna_news_section($html);
     if (preg_match('~\sid=["\']industry-news["\']~i', $html)
         || preg_match_all('~<h2\b[^>]*\sid=["\']minna-top-news["\'][^>]*>~i', $section) !== 1
         || preg_match('~<!--\s*/?wp:~i', $section)) {
@@ -383,9 +393,10 @@ function mng_plan($request, $before, $apply) {
     }
     if ($news_top) {
         mng_require(!$found, 'news_already_installed');
-        [$section_pattern] = minna_news_section($old);
+        [$news_panel, $news_offset] = minna_news_section($old);
     }
-    $outside = $section ? preg_replace($section_pattern, '', $old) : ($patch !== null ? '' : $old);
+    $outside = $news_top ? substr_replace($old, '', $news_offset, strlen($news_panel))
+        : ($section ? preg_replace($section_pattern, '', $old) : ($patch !== null ? '' : $old));
     [$cards, $product_ids, $tracking, $unconfirmed, $product_images] = mng_cards($job, $request['master'], $outside);
     $media = mng_media($request['asset_files'], $apply);
     $replacement_urls = [];
@@ -429,8 +440,12 @@ function mng_plan($request, $before, $apply) {
     if ($section) {
         mng_require(in_array($section, mng_refs($piece)['ids'], true), 'patch_section_missing');
         $replacement = $begin . "\n" . trim($piece) . "\n" . $end;
-        $body = preg_replace_callback($section_pattern, static fn() => $replacement, $old, 1, $count);
-        if (!$count) $body = rtrim($old) . "\n\n" . $replacement;
+        if ($news_top) {
+            $body = substr_replace($old, $replacement, $news_offset, strlen($news_panel));
+        } else {
+            $body = preg_replace_callback($section_pattern, static fn() => $replacement, $old, 1, $count);
+            if (!$count) $body = rtrim($old) . "\n\n" . $replacement;
+        }
     } elseif ($patch !== null) {
         $body = trim($piece);
     } else {
@@ -438,7 +453,6 @@ function mng_plan($request, $before, $apply) {
     }
     $body = mng_image_replacements($body, $job['replace_images'] ?? [], $media);
     mng_require(trim($body) !== '', 'empty_body');
-    if ($news_top) mng_require(preg_match_all($section_pattern, $old) === 1, 'news_section_not_found');
     $old_refs = mng_refs($old);
     $new_refs = mng_refs($body);
     foreach (['links', 'images', 'embeds'] as $field) {
