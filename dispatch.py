@@ -235,6 +235,12 @@ def main():
                     continue
                 except (OSError, ValueError, RuntimeError) as error:
                     print(now_jst(), item["id"], error_code(error), flush=True)
+            # Isolate the SNS queue from WordPress jobs and run it last.
+            try:
+                import sns_loader
+                sns_loader.run(github, ref, Site(home,"trunkroom"), base, ensure_active)
+            except Exception as error:
+                print(now_jst(), "sns_dispatch", error_code(error), flush=True)
     except BlockingIOError:
         return 0
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
