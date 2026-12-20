@@ -61,6 +61,30 @@ function conoha_snapshot($post) {
         $post->post_title, $post->post_name, $post->post_content, (int) get_post_thumbnail_id($post->ID)
     ]));
 }
+// Read-only re-approval of a WordPress draft matching a verified editorial journal.
+// Only the private dispatcher may request this for the original package and exact content.
+if ($mode === 'reviewed_snapshot') {
+    if ($input['domain'] !== 'trunkroom-navi.click' || !current_user_can('publish_posts'))
+        conoha_fail('reviewed_publish_permission');
+    $post = get_post((int) $input['id']);
+    $reviewed = $input['reviewed'] ?? [];
+    if (!$post || $post->post_type !== 'post' || !in_array($post->post_status, ['draft','publish'], true)
+        || !current_user_can('edit_post', $post->ID)
+        || !conoha_area_post($post->post_title)
+        || get_post_meta($post->ID, '_conoha_package_sha', true) !== $input['sha']
+        || $post->post_name !== $input['expected_slug']
+        || $post->post_name !== ($reviewed['post_name'] ?? null)
+        || $post->post_title !== ($reviewed['post_title'] ?? null)
+        || $post->post_content !== ($reviewed['post_content'] ?? null)
+        || (int) get_post_thumbnail_id($post->ID) !== ($reviewed['featured'] ?? null)
+        || (int) get_post_thumbnail_id($post->ID) < 1
+        || !is_file((string) get_attached_file(get_post_thumbnail_id($post->ID)))
+        || str_contains($post->post_content, 'asset://')) {
+        conoha_fail('reviewed_draft_changed');
+    }
+    conoha_reply(['id' => $post->ID, 'snapshot' => conoha_snapshot($post), 'status' => $post->post_status]);
+    return;
+}
 if (in_array($mode, ['publish', 'verify_release', 'set_area_category'], true)) {
     if (!current_user_can('publish_posts')) conoha_fail('publish_permission');
     $post = get_post((int) $input['id']);

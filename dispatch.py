@@ -24,6 +24,7 @@ OPS = {
     "intake": {"package", "package_sha", "slug"},
     "publish_new": {"package", "package_sha", "slug", "approved"},
     "publish_draft": {"package_sha", "slug", "post_id", "approved"},
+    "publish_edited_draft": {"package_sha", "slug", "post_id", "approved", "job", "editorial_sha"},
     "edit": {"job"},
     "set_area_category": {"package_sha", "slug", "post_id", "approved"},
 }
@@ -39,7 +40,7 @@ def validate(item):
     op = item.get("operation")
     if not isinstance(op, str) or op not in OPS or set(item) != COMMON | OPS[op]:
         raise ValueError("dispatch_schema")
-    if op == "set_area_category" and item["site"] != "trunkroom":
+    if op in {"set_area_category", "publish_edited_draft"} and item["site"] != "trunkroom":
         raise ValueError("dispatch_category_site")
     if type(item["attempt"]) is not int or not 1 <= item["attempt"] <= 20:
         raise ValueError("dispatch_attempt")
@@ -48,6 +49,9 @@ def validate(item):
             raise ValueError("dispatch_" + name)
     if "package_sha" in item and not matches(item["package_sha"], SHA):
         raise ValueError("dispatch_package_sha")
+    if op == "publish_edited_draft" and (not item["job"].startswith("edit-")
+            or not matches(item["editorial_sha"], SHA)):
+        raise ValueError("dispatch_editorial_approval")
     if "approved" in item and item["approved"] is not True:
         raise ValueError("dispatch_approval_required")
     if "post_id" in item and (type(item["post_id"]) is not int or item["post_id"] < 1):
@@ -89,11 +93,45 @@ def read_package(site, item):
     return inbox, files
 
 
+def refresh_verified_editorial_receipt(site, item, receipt, receipt_file):
+    """Re-authorize exactly the private editorial journal approved by this queue item.
+    Do not accept an arbitrary current WordPress snapshot or a changed article.
+    """
+    if site.name != "trunkroom" or item.get("approved") is not True or receipt["id"] != item["post_id"]:
+        raise ValueError("reviewed_publish_target")
+    journal_file = site.state / "editorial" / (item["job"] + ".json")
+    if journal_file.is_symlink() or not journal_file.is_file():
+        raise ValueError("reviewed_editorial_journal_missing")
+    journal = json.loads(journal_file.read_bytes())
+    job = journal.get("job", {})
+    after = journal.get("after", {})
+    if (journal.get("status") != "verified" or journal.get("id") != item["post_id"]
+            or journal.get("job_sha") != item["editorial_sha"] or job.get("id") != item["job"]
+            or job.get("action") != "edit_draft" or job.get("approved") is not True
+            or job.get("post_id") != item["post_id"] or job.get("slug") != item["slug"]
+            or job.get("post_type", "post") != "post" or after.get("post_name") != item["slug"]
+            or after.get("post_status") != "draft" or type(after.get("featured")) is not int
+            or after["featured"] < 1 or not isinstance(after.get("post_content"), str)
+            or "asset://" in after["post_content"]
+            or not isinstance(after.get("post_title"), str)):
+        raise ValueError("reviewed_editorial_journal_mismatch")
+    result = site.wordpress("reviewed_snapshot", {
+        **receipt, "sha": item["package_sha"], "domain": site.domain, "expected_slug": item["slug"],
+        "reviewed": {key: after[key] for key in ("post_title", "post_name", "post_content", "featured")},
+    })
+    if (result.get("id") != item["post_id"] or result.get("status") not in {"draft", "publish"}
+            or not matches(result.get("snapshot"), SHA)):
+        raise ValueError("reviewed_snapshot_unverified")
+    # Retain the original package receipt until the reviewed post is checked live.
+    # Subsequent publish_final rechecks the exact fingerprint under the existing locks.
+    atomic_json(receipt_file, {**receipt, "snapshot": result["snapshot"]})
+
+
 def package_operation(site, item):
     site.require_sheet()
     sha = item["package_sha"]
     receipt_file = site.state / f"{sha}.json"
-    if item["operation"] not in {"publish_draft", "set_area_category"}:
+    if item["operation"] not in {"publish_draft", "publish_edited_draft", "set_area_category"}:
         inbox, files = read_package(site, item)
         _, errors = site.ingest_github(1, item["package"], inbox=inbox, packages={item["package"]: files})
         if errors:
@@ -110,7 +148,7 @@ def package_operation(site, item):
             raise ValueError("category_unverified")
         verify_public(site.domain, result["url"], result["id"])
         return result
-    if item["operation"] == "publish_draft":
+    if item["operation"] in {"publish_draft", "publish_edited_draft"}:
         if receipt["id"] != item["post_id"]:
             raise ValueError("dispatch_post_id_mismatch")
         if item.get("approved") is not True:
@@ -118,6 +156,8 @@ def package_operation(site, item):
         if site.name != "trunkroom" and site.settings.get("publish_enabled") is not True:
             raise ValueError("publish_not_enabled")
         if receipt["status"] != "publish":
+            if item["operation"] == "publish_edited_draft":
+                refresh_verified_editorial_receipt(site, item, receipt, receipt_file)
             if site.name == "trunkroom":
                 site.publish_final(sha, expected_slug=item["slug"], approved_post_id=item["post_id"])
             else:
@@ -221,6 +261,13 @@ def main():
             jobs = doc.get("jobs")
             if doc.get("schema") != 1 or not isinstance(jobs, list) or len(jobs) > 100:
                 raise ValueError("dispatch_queue_schema")
+            # Separate release-gated queue: older dispatchers ignore this field.
+            reviewed = doc.get("reviewed_drafts", [])
+            if (not isinstance(reviewed, list) or len(reviewed) > 20
+                    or any(not isinstance(item, dict) or item.get("operation") != "publish_edited_draft"
+                           for item in reviewed)):
+                raise ValueError("reviewed_dispatch_queue_schema")
+            jobs = jobs + reviewed
             seen = set()
             for item in jobs:
                 if (not isinstance(item, dict) or not matches(item.get("id"), r"now-" + SLUG)
