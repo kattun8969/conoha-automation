@@ -25,6 +25,7 @@ OPS = {
     "publish_new": {"package", "package_sha", "slug", "approved"},
     "publish_draft": {"package_sha", "slug", "post_id", "approved"},
     "publish_edited_draft": {"package_sha", "slug", "post_id", "approved", "job", "editorial_sha"},
+    "audit_draft": {"post_id"},
     "edit": {"job"},
     "set_area_category": {"package_sha", "slug", "post_id", "approved"},
 }
@@ -40,7 +41,7 @@ def validate(item):
     op = item.get("operation")
     if not isinstance(op, str) or op not in OPS or set(item) != COMMON | OPS[op]:
         raise ValueError("dispatch_schema")
-    if op in {"set_area_category", "publish_edited_draft"} and item["site"] != "trunkroom":
+    if op in {"set_area_category", "publish_edited_draft", "audit_draft"} and item["site"] != "trunkroom":
         raise ValueError("dispatch_category_site")
     if type(item["attempt"]) is not int or not 1 <= item["attempt"] <= 20:
         raise ValueError("dispatch_attempt")
@@ -129,6 +130,14 @@ def refresh_verified_editorial_receipt(site, item, receipt, receipt_file):
 
 def package_operation(site, item):
     site.require_sheet()
+    if item["operation"] == "audit_draft":
+        if site.name != "trunkroom":
+            raise ValueError("audit_site")
+        proof = site.wordpress("draft_audit", {"id": item["post_id"], "domain": site.domain})
+        if proof.get("id") != item["post_id"] or proof.get("status") not in {"draft", "publish", "pending", "private", "future", "trash"}:
+            raise ValueError("audit_target_unverified")
+        return {"id": proof["id"], "status": proof["status"], "image_count": proof["image_count"],
+                "audit": json.dumps(proof, ensure_ascii=False, separators=(",", ":"))}
     sha = item["package_sha"]
     receipt_file = site.state / f"{sha}.json"
     if item["operation"] not in {"publish_draft", "publish_edited_draft", "set_area_category"}:
@@ -233,9 +242,9 @@ def run_item(site, base, item, github, ref):
                 else:
                     lock(site.state / "run.lock", common)
                     result = package_operation(site, item)
-                verified = result["status"] == "publish" or item["operation"] == "edit"
+                verified = result["status"] == "publish" or item["operation"] in {"edit", "audit_draft"}
                 tracker.update(row, status="完了" if verified else "検証待ち",
-                               wp_id=result["id"], wp_status=result["status"], result=result.get("url", ""),
+                               wp_id=result["id"], wp_status=result["status"], result=result.get("audit", result.get("url", "")),
                                image_count=result.get("image_count", ""), error="")
             except (HTTPError, OSError, KeyError, TypeError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
                 common.close()
@@ -264,7 +273,7 @@ def main():
             # Separate release-gated queue: older dispatchers ignore this field.
             reviewed = doc.get("reviewed_drafts", [])
             if (not isinstance(reviewed, list) or len(reviewed) > 20
-                    or any(not isinstance(item, dict) or item.get("operation") != "publish_edited_draft"
+                    or any(not isinstance(item, dict) or item.get("operation") not in {"publish_edited_draft", "audit_draft"}
                            for item in reviewed)):
                 raise ValueError("reviewed_dispatch_queue_schema")
             jobs = jobs + reviewed

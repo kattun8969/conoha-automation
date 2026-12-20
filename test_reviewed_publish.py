@@ -50,6 +50,15 @@ class TestReview(unittest.TestCase):
         self.site.wordpress.side_effect=ValueError("reviewed_draft_changed")
         with self.assertRaises(ValueError): refresh_verified_editorial_receipt(self.site,JOB,REC,self.file)
         self.assertEqual(json.loads(self.file.read_text()),REC)
+    def test_read_only_audit(self):
+        job={"id":"now-audit", "site":"trunkroom","attempt":1,"operation":"audit_draft","post_id":123}
+        validate(job)
+        with self.assertRaises(ValueError): validate({**job,"site":"minna"})
+        self.site.wordpress.return_value={"id":123,"status":"draft","image_count":4,"slug":"sample"}
+        result=package_operation(self.site,job)
+        self.assertEqual(json.loads(result["audit"])["image_count"],4)
+        self.site.wordpress.assert_called_once_with("draft_audit", {"id":123,"domain":"trunkroom-navi.click"})
+        self.assertEqual(json.loads(self.file.read_text()),REC)
     def test_publish_uses_existing_gate(self):
         def publish(sha, **kwargs):
             self.assertEqual(json.loads(self.file.read_text())["snapshot"],"d"*64)

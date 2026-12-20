@@ -61,6 +61,34 @@ function conoha_snapshot($post) {
         $post->post_title, $post->post_name, $post->post_content, (int) get_post_thumbnail_id($post->ID)
     ]));
 }
+// Read-only inspection of a specifically selected legacy article. Never publish here.
+if ($mode === 'draft_audit') {
+    if ($input['domain'] !== 'trunkroom-navi.click') conoha_fail('audit_site');
+    $post = get_post((int) $input['id']);
+    if (!$post || $post->post_type !== 'post' || !current_user_can('edit_post', $post->ID))
+        conoha_fail('audit_post_missing');
+    $featured = (int) get_post_thumbnail_id($post->ID);
+    $tags = new WP_HTML_Tag_Processor($post->post_content);
+    $images = [];
+    $count = 0;
+    while ($tags->next_tag('IMG')) {
+        ++$count;
+        if ($count <= 60) {
+            $src = (string) $tags->get_attribute('src');
+            $id = (int) attachment_url_to_postid($src);
+            $images[] = ['src' => substr($src, 0, 500), 'alt' => substr((string) $tags->get_attribute('alt'), 0, 500),
+                'local_attachment' => $id, 'file_exists' => $id > 0 && is_file((string)get_attached_file($id))];
+        }
+    }
+    conoha_reply(['id' => $post->ID, 'status' => $post->post_status, 'slug' => $post->post_name,
+        'title' => $post->post_title, 'featured_id' => $featured,
+        'featured_url' => $featured ? wp_get_attachment_url($featured) : '',
+        'featured_exists' => $featured > 0 && is_file((string)get_attached_file($featured)),
+        'image_count' => $count, 'images' => $images,
+        'unresolved_assets' => substr_count($post->post_content, 'asset://'),
+        'unresolved_image_markers' => substr_count($post->post_content, 'conoha-image:')]);
+    return;
+}
 // Read-only re-approval of a WordPress draft matching a verified editorial journal.
 // Only the private dispatcher may request this for the original package and exact content.
 if ($mode === 'reviewed_snapshot') {
