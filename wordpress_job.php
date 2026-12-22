@@ -112,25 +112,59 @@ function pochipp_verify_affiliate_provider($url) {
 
 
  // Use Pochipp's own configured Rakuten search, never a guessed image, item code or tracking URL.
- if ($mode === 'pochipp_search' || $mode === 'pochipp_register') {
+ if (in_array($mode,['pochipp_search','pochipp_register','pochipp_register_url'],true)) {
+    $manual=$mode==='pochipp_register_url';
     if ($input['domain'] !== 'mynewgear.cyou' || wp_parse_url(home_url(), PHP_URL_HOST) !== 'mynewgear.cyou'
         || !current_user_can('publish_posts') || !post_type_exists('pochipps') || !shortcode_exists('pochipp')
-        || !function_exists('POCHIPP\\get_searched_data_from_rakuten_api')
+        || (!$manual && !function_exists('POCHIPP\\get_searched_data_from_rakuten_api'))
         || !defined('POCHIPP::META_SLUG') || constant('POCHIPP::META_SLUG') !== 'pochipp_data')
         conoha_fail('pochipp_native_search_unavailable');
     $text_ok = static function($s,$n){return is_string($s) && trim($s)!=='' && mb_strlen($s)<=$n
         && !preg_match('~[\\x00-\\x1f<>]|://~u',$s);};
     $query=$input['query']??'';
     if (!$text_ok($query,100)) conoha_fail('pochipp_query');
-    $results=\POCHIPP\get_searched_data_from_rakuten_api($query);
-    if (!is_array($results) || isset($results['error']) || count($results)>100)
-        conoha_fail('pochipp_native_search_failed');
     $candidates=[];
     $allowed_image=static function($url){
         $u=wp_parse_url($url); $host=strtolower($u['host']??'');
         return ($u['scheme']??'')==='https' && empty($u['user']) && empty($u['pass']) && empty($u['port'])
             && ($host==='image.rakuten.co.jp'||str_ends_with($host,'.rakuten.co.jp')||str_ends_with($host,'.rakuten.ne.jp'));
     };
+
+    $manual_url='';
+    if ($manual) {
+        $manual_url=$input['product_url']??'';
+        $model=$input['model']??'';
+        if (($input['approved']??false)!==true || !$text_ok($model,50)
+            || !preg_match('~^https://item\\.rakuten\\.co\\.jp/([A-Za-z0-9_-]+)/([A-Za-z0-9_.-]+)/$~D',$manual_url,$path))
+            conoha_fail('pochipp_manual_url_invalid');
+        $response=wp_safe_remote_get($manual_url,['timeout'=>20,'redirection'=>0,'limit_response_size'=>2000000]);
+        if (is_wp_error($response)||wp_remote_retrieve_response_code($response)!==200)
+            conoha_fail('pochipp_merchant_page_unavailable');
+        $tags=new WP_HTML_Tag_Processor(wp_remote_retrieve_body($response));
+        $meta=[];
+        while ($tags->next_tag('META')) {
+            $property=$tags->get_attribute('property');
+            $content=$tags->get_attribute('content');
+            if (is_string($property)&&is_string($content)&&in_array($property,['og:title','og:image','og:url'],true)&&!isset($meta[$property]))
+                $meta[$property]=$content;
+        }
+        $normmodel=static function($s){return preg_replace('/[^a-z0-9]/','',strtolower($s));};
+        $label=$meta['og:title']??'';
+        $image=$meta['og:image']??'';
+        $seller_path=wp_parse_url($image,PHP_URL_PATH);
+        if (!$text_ok($label,300)||strlen($normmodel($model))<3
+            || !preg_match('~(?<![A-Za-z0-9])'.preg_quote($model,'~').'(?![A-Za-z0-9])~i',$label)
+            || preg_match('/中古|used|ジャンク/iu',$label)
+            || !$allowed_image($image)||!is_string($seller_path)||!str_contains($seller_path,'/'.$path[1].'/')
+            || (isset($meta['og:url'])&&rtrim(strtok($meta['og:url'],'?'),'/')!==rtrim($manual_url,'/')))
+            conoha_fail('pochipp_merchant_metadata_unverified');
+        $results=[['title'=>$label,'itemcode'=>$path[1].':'.$path[2],'searched_at'=>'rakuten',
+            'rakuten_detail_url'=>$manual_url,'image_url'=>$image,'keywords'=>$query]];
+    } else {
+        $results=\POCHIPP\get_searched_data_from_rakuten_api($query);
+        if (!is_array($results)||isset($results['error'])||count($results)>100)
+            conoha_fail('pochipp_native_search_failed');
+    }
     foreach ($results as $r) {
         if (!is_array($r) || !$text_ok($r['title']??'',300)
             || !preg_match('/^[A-Za-z0-9_-]+:[A-Za-z0-9_.-]+$/D',$r['itemcode']??'')
@@ -149,6 +183,7 @@ function pochipp_verify_affiliate_provider($url) {
     }
     $slug=$input['slug']??''; $title=$input['title']??''; $code=$input['itemcode']??'';
     $expected=$input['expected_title']??'';
+    if ($manual) { $code=$results[0]['itemcode']; $expected=$results[0]['title']; }
     if (($input['approved']??false)!==true || !preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)*$/D',$slug)
         || !$text_ok($title,150) || !$text_ok($expected,300)) conoha_fail('pochipp_registration_schema');
     $matches=array_values(array_filter($candidates,static function($r)use($code,$expected){
@@ -169,14 +204,14 @@ function pochipp_verify_affiliate_provider($url) {
         $data=json_decode((string)get_post_meta($id,'pochipp_data',true),true);
         $key=get_post_meta($id,'_mng_pochipp_key',true);
         if ($key===$slug) {
-            if ($post->post_title!==$title || $post->post_name!==$slug || ($data['itemcode']??'')!==$code
+            if ($post->post_title!==$title || $post->post_name!==$slug || ($manual ? ($data['rakuten_detail_url']??'')!==$manual_url : ($data['itemcode']??'')!==$code)
                 || !in_array($post->post_status,['draft','publish'],true)) conoha_fail('pochipp_owned_conflict');
             $owned[]=(int)$id; continue;
         }
         if ($post->post_name===$slug || $post->post_name===$slug.'__trashed'
             || $norm($post->post_title)===$norm($title)
             || (strlen($norm($query))>=6 && str_contains($norm($post->post_title),$norm($query)))
-            || ($data['itemcode']??'')===$code) conoha_fail('pochipp_duplicate_candidate');
+            || ($data['itemcode']??'')===$code || ($manual && ($data['rakuten_detail_url']??'')===$manual_url)) conoha_fail('pochipp_duplicate_candidate');
     }
     if (count($owned)>1) conoha_fail('pochipp_duplicate_owned');
     $id=$owned[0]??0;
@@ -184,6 +219,7 @@ function pochipp_verify_affiliate_provider($url) {
         $meta=array_intersect_key($candidate,array_flip(['keywords','searched_at','itemcode','info',
             'image_url','rakuten_detail_url','price','price_at']));
         $meta['keywords']=$query;
+        if ($manual) unset($meta['itemcode']); // No API item ID is claimed for manual cards.
         $encoded=wp_json_encode($meta,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
         if (!$encoded) conoha_fail('pochipp_meta_encode');
         $id=wp_insert_post(wp_slash(['post_type'=>'pochipps','post_status'=>'draft',
@@ -200,6 +236,12 @@ function pochipp_verify_affiliate_provider($url) {
     $refs=pochipp_verify_refs(do_shortcode('[pochipp id="'.(int)$id.'"]'));
     $img=array_values(array_filter($refs['images'],$allowed_image));
     $tracking=array_values(array_filter($refs['links'],static function($url){return pochipp_verify_affiliate_provider($url)==='moshimo' || pochipp_verify_affiliate_provider($url)==='rakuten';}));
+    if ($manual) {
+        $tracking=array_values(array_filter($tracking,static function($link)use($manual_url){
+            $u=wp_parse_url($link); parse_str($u['query']??'', $params);
+            return pochipp_verify_affiliate_provider($link)==='moshimo' && rtrim($params['url']??'','/')===rtrim($manual_url,'/');
+        }));
+    }
     if (!$img||!$tracking) conoha_fail('pochipp_card_unverified_draft_retained');
     $image=wp_safe_remote_head($img[0],['timeout'=>10,'redirection'=>2]);
     if (is_wp_error($image)||wp_remote_retrieve_response_code($image)!==200

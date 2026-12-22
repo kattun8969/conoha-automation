@@ -22,3 +22,12 @@ class PochippDispatchTest(unittest.TestCase):
         validate(job)
         for field,value in (("approved",False),("itemcode","https://example.com"),("site","minna")):
             with self.assertRaises(ValueError): validate({**job,field:value})
+
+    def test_manual_retailer_url(self):
+        job={"id":"now-register-url","site":"mynewgear","attempt":1,"operation":"pochipp_register_url",
+             "query":"BOSS SD-1","slug":"boss-sd-1","title":"BOSS SD-1","model":"SD-1",
+             "product_url":"https://item.rakuten.co.jp/ishibashi/83-4957054008505/","approved":True}
+        validate(job)
+        for url in ("https://example.com/a/b/", "https://item.rakuten.co.jp/a/b/?tag=1", "http://item.rakuten.co.jp/a/b/"):
+            with self.assertRaises(ValueError): validate({**job,"product_url":url})
+        with self.assertRaises(ValueError): validate({**job,"approved":False})
