@@ -14,6 +14,52 @@ if ($mode === 'check') {
 if (!current_user_can('edit_posts') || !current_user_can('upload_files') || !current_user_can('unfiltered_html')) {
     conoha_fail('wordpress_user_capability');
 }
+
+ // Read-only Pochipp diagnostics; deliberately never return metadata values, API credentials or URLs.
+ if ($mode === 'pochipp_probe') {
+    if ($input['domain'] !== 'mynewgear.cyou' || wp_parse_url(home_url(), PHP_URL_HOST) !== 'mynewgear.cyou'
+        || !current_user_can('publish_posts') || !post_type_exists('pochipps') || !shortcode_exists('pochipp'))
+        conoha_fail('pochipp_probe_unavailable');
+    $type = get_post_type_object('pochipps');
+    $ids = get_posts(['post_type'=>'pochipps','post_status'=>array_values(get_post_stati()),
+        'fields'=>'ids','numberposts'=>101,'orderby'=>'ID','order'=>'ASC','suppress_filters'=>true]);
+    if (count($ids)>100) conoha_fail('pochipp_probe_limit');
+    $posts = []; $schema = []; $sample = 0;
+    foreach ($ids as $id) {
+        $post = get_post($id);
+        if (!current_user_can('edit_post',$id)) conoha_fail('pochipp_probe_permission');
+        $posts[] = ['id'=>(int)$id,'slug'=>$post->post_name,'status'=>$post->post_status];
+        if ($post->post_status !== 'publish' || $sample++ >= 2) continue;
+        foreach (get_post_meta($id) as $key => $values) {
+            if (!preg_match('/^_?pochipp[a-zA-Z0-9_-]*$/D',$key)) continue;
+            $raw = get_post_meta($id,$key,true);
+            $value = is_string($raw) ? json_decode($raw,true) : $raw;
+            $fields = is_array($value) ? array_filter(array_keys($value),function($k){
+                return is_string($k) && preg_match('/^[a-zA-Z_][a-zA-Z0-9_-]{0,70}$/D',$k);
+            }) : [];
+            $schema[$key] = ['storage'=>is_string($raw)&&is_array($value)?'json':gettype($raw),
+                'fields'=>array_values($fields)];
+        }
+    }
+    $routes = [];
+    foreach (rest_get_server()->get_routes() as $route=>$handlers) {
+        if (!preg_match('~^/pochipp(?:/|[-_])~i',$route)) continue;
+        foreach ($handlers as $h) {
+            if (empty($h['methods'])) continue;
+            $routes[] = ['route'=>$route,'methods'=>array_keys($h['methods']),
+                'args'=>array_keys($h['args']??[])];
+        }
+    }
+    $ajax=[]; global $wp_filter;
+    foreach (array_keys($wp_filter) as $hook)
+        if (preg_match('/^wp_ajax_[a-zA-Z0-9_-]*pochipp[a-zA-Z0-9_-]*$/iD',$hook)) $ajax[]=$hook;
+    conoha_reply(['id'=>0,'status'=>'verified','image_count'=>0,'probe'=>[
+        'count'=>count($posts),'posts'=>$posts,'meta_schema'=>$schema,
+        'rest_routes'=>array_slice($routes,0,40),'ajax_hooks'=>array_slice($ajax,0,40),
+        'rest_base'=>$type->rest_base,'show_in_rest'=>(bool)$type->show_in_rest]]);
+    return;
+ }
+
 function conoha_news_category($post) {
     if (wp_parse_url(home_url(), PHP_URL_HOST) !== 'kajiplus.info' || $post->post_type !== 'post'
         || !preg_match('/^slot-news-[0-9]{8}(?:-[a-z0-9-]+)?$/D', $post->post_name)) return;

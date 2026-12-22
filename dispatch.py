@@ -27,6 +27,7 @@ OPS = {
     "publish_edited_draft": {"package_sha", "slug", "post_id", "approved", "job", "editorial_sha"},
     "audit_draft": {"post_id"},
     "edit": {"job"},
+    "pochipp_probe": set(),
     "set_area_category": {"package_sha", "slug", "post_id", "approved"},
 }
 COMMON = {"id", "site", "attempt", "operation"}
@@ -41,6 +42,8 @@ def validate(item):
     op = item.get("operation")
     if not isinstance(op, str) or op not in OPS or set(item) != COMMON | OPS[op]:
         raise ValueError("dispatch_schema")
+    if op == "pochipp_probe" and item["site"] != "mynewgear":
+        raise ValueError("pochipp_site")
     if op in {"set_area_category", "publish_edited_draft", "audit_draft"} and item["site"] != "trunkroom":
         raise ValueError("dispatch_category_site")
     if type(item["attempt"]) is not int or not 1 <= item["attempt"] <= 20:
@@ -241,8 +244,14 @@ def run_item(site, base, item, github, ref):
                     lock(base / "locks/jobs.lock", common)
                 else:
                     lock(site.state / "run.lock", common)
-                    result = package_operation(site, item)
-                verified = result["status"] == "publish" or item["operation"] in {"edit", "audit_draft"}
+                    if item["operation"] == "pochipp_probe":
+                        result = site.wordpress("pochipp_probe", {"domain": site.domain})
+                        if result.get("status") != "verified" or not isinstance(result.get("probe"), dict):
+                            raise ValueError("pochipp_probe_unverified")
+                        result["audit"] = json.dumps(result["probe"], ensure_ascii=False)
+                    else:
+                        result = package_operation(site, item)
+                verified = result["status"] == "publish" or item["operation"] in {"edit", "audit_draft", "pochipp_probe"}
                 tracker.update(row, status="完了" if verified else "検証待ち",
                                wp_id=result["id"], wp_status=result["status"], result=result.get("audit", result.get("url", "")),
                                image_count=result.get("image_count", ""), error="")
@@ -291,6 +300,20 @@ def main():
                     continue
                 except (OSError, ValueError, RuntimeError) as error:
                     print(now_jst(), item["id"], error_code(error), flush=True)
+            # Isolate Pochipp diagnostics from the production article queue.
+            try:
+                probes = doc.get("pochipp_jobs", [])
+                if not isinstance(probes, list) or len(probes) > 10:
+                    raise ValueError("pochipp_queue_schema")
+                for item in probes:
+                    if (not isinstance(item, dict) or not matches(item.get("id"), r"now-" + SLUG)
+                            or item.get("id") in seen or item.get("operation") != "pochipp_probe"):
+                        raise ValueError("pochipp_queue_identity")
+                    validate(item)
+                    seen.add(item["id"])
+                    run_item(Site(home, "mynewgear"), base, item, github, ref)
+            except (OSError, ValueError, TypeError, KeyError, RuntimeError) as error:
+                print(now_jst(), "pochipp_dispatch", error_code(error), flush=True)
             # Isolate the SNS queue from WordPress jobs and run it last.
             try:
                 import sns_loader
