@@ -28,6 +28,8 @@ OPS = {
     "audit_draft": {"post_id"},
     "edit": {"job"},
     "pochipp_probe": set(),
+    "pochipp_search": {"query"},
+    "pochipp_register": {"query", "slug", "title", "itemcode", "expected_title", "approved"},
     "set_area_category": {"package_sha", "slug", "post_id", "approved"},
 }
 COMMON = {"id", "site", "attempt", "operation"}
@@ -42,8 +44,16 @@ def validate(item):
     op = item.get("operation")
     if not isinstance(op, str) or op not in OPS or set(item) != COMMON | OPS[op]:
         raise ValueError("dispatch_schema")
-    if op == "pochipp_probe" and item["site"] != "mynewgear":
-        raise ValueError("pochipp_site")
+    if op.startswith("pochipp_"):
+        if item["site"] != "mynewgear":
+            raise ValueError("pochipp_site")
+        for field, limit in (("query", 100), ("title", 150), ("expected_title", 300)):
+            if field in item and (not isinstance(item[field], str) or not item[field].strip()
+                    or len(item[field]) > limit or any(ord(c) < 32 for c in item[field])
+                    or "://" in item[field] or "<" in item[field] or ">" in item[field]):
+                raise ValueError("pochipp_text")
+        if "itemcode" in item and not matches(item["itemcode"], r"[A-Za-z0-9_-]+:[A-Za-z0-9_.-]+", 160):
+            raise ValueError("pochipp_itemcode")
     if op in {"set_area_category", "publish_edited_draft", "audit_draft"} and item["site"] != "trunkroom":
         raise ValueError("dispatch_category_site")
     if type(item["attempt"]) is not int or not 1 <= item["attempt"] <= 20:
@@ -244,14 +254,19 @@ def run_item(site, base, item, github, ref):
                     lock(base / "locks/jobs.lock", common)
                 else:
                     lock(site.state / "run.lock", common)
-                    if item["operation"] == "pochipp_probe":
-                        result = site.wordpress("pochipp_probe", {"domain": site.domain})
-                        if result.get("status") != "verified" or not isinstance(result.get("probe"), dict):
+                    if item["operation"].startswith("pochipp_"):
+                        payload = {"domain": site.domain, **{k:v for k,v in item.items()
+                                   if k in {"query", "slug", "title", "itemcode", "expected_title", "approved"}}}
+                        result = site.wordpress(item["operation"], payload)
+                        if item["operation"] == "pochipp_register":
+                            if result.get("status") != "publish" or type(result.get("id")) is not int:
+                                raise ValueError("pochipp_registration_unverified")
+                        elif result.get("status") != "verified":
                             raise ValueError("pochipp_probe_unverified")
-                        result["audit"] = json.dumps(result["probe"], ensure_ascii=False)
+                        result["audit"] = json.dumps(result.get("probe", result.get("evidence", {})), ensure_ascii=False)
                     else:
                         result = package_operation(site, item)
-                verified = result["status"] == "publish" or item["operation"] in {"edit", "audit_draft", "pochipp_probe"}
+                verified = result["status"] == "publish" or item["operation"] in {"edit", "audit_draft", "pochipp_probe", "pochipp_search"}
                 tracker.update(row, status="完了" if verified else "検証待ち",
                                wp_id=result["id"], wp_status=result["status"], result=result.get("audit", result.get("url", "")),
                                image_count=result.get("image_count", ""), error="")
@@ -307,7 +322,7 @@ def main():
                     raise ValueError("pochipp_queue_schema")
                 for item in probes:
                     if (not isinstance(item, dict) or not matches(item.get("id"), r"now-" + SLUG)
-                            or item.get("id") in seen or item.get("operation") != "pochipp_probe"):
+                            or item.get("id") in seen or item.get("operation") not in {"pochipp_probe","pochipp_search","pochipp_register"}):
                         raise ValueError("pochipp_queue_identity")
                     validate(item)
                     seen.add(item["id"])
