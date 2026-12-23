@@ -33,6 +33,36 @@ function conoha_area_post($title) {
     return wp_parse_url(home_url(), PHP_URL_HOST) === 'trunkroom-navi.click'
         && preg_match('/駅周辺で安いトランクルームはどこ？料金比較＆おすすめ[0-9]+選/u', $title);
 }
+// Owner-requested area template gate, only before creating a new public area post.
+// Existing public articles remain available while corrected. Other sites are unchanged.
+function conoha_require_area_template($post) {
+    if (wp_parse_url(home_url(), PHP_URL_HOST) !== 'trunkroom-navi.click'
+        || !preg_match('/駅(?:周辺|近く).*トランクルーム/u', $post->post_title)) return;
+    if (!conoha_area_post($post->post_title)) conoha_fail('area_template_title');
+    $body = $post->post_content;
+    foreach ([1804,285,294,293,292] as $block) {
+        if (!preg_match('/<!--\s*wp:sgb\/content-block\s+\{[^}]*"contentBlockId"\s*:\s*' . $block . '(?![0-9])[^}]*\}\s*\/-->/u', $body))
+            conoha_fail('area_template_shared_block');
+    }
+    foreach (['この記事で紹介しているエリア','おすすめトランクルーム','まとめ'] as $heading) {
+        if (!str_contains($body, $heading)) conoha_fail('area_template_structure');
+    }
+    if (!str_contains($body, 'topread.png') || !preg_match('~(?:px\.a8\.net|moshimo\.com)~', $body)
+        || str_contains($body, 'asset://') || str_contains($body, 'image-slot:'))
+        conoha_fail('area_template_structure');
+    $featured = (int)get_post_thumbnail_id($post->ID);
+    if (!$featured || !is_file((string)get_attached_file($featured))) conoha_fail('area_template_featured');
+    $tags = new WP_HTML_Tag_Processor($body);
+    $images = [];
+    while ($tags->next_tag('IMG')) {
+        $url = (string)$tags->get_attribute('src');
+        if (wp_parse_url($url, PHP_URL_HOST) !== 'trunkroom-navi.click'
+            || !preg_match('~/(?:conoha-|mng-editorial-)[a-f0-9]{64}[^/]*\.webp$~iD', $url)) continue;
+        $id = (int)attachment_url_to_postid($url);
+        if ($id && $id !== $featured && is_file((string)get_attached_file($id))) $images[$id] = true;
+    }
+    if (count($images) < 4) conoha_fail('area_template_required_images');
+}
 function conoha_area_category($post, $apply) {
     if (!conoha_area_post($post->post_title) || $post->post_type !== 'post')
         conoha_fail('area_post_required');
@@ -84,6 +114,7 @@ if (in_array($mode, ['publish', 'verify_release', 'set_area_category'], true)) {
     conoha_news_category($post);
     if ($mode === 'verify_release' && $post->post_status !== 'publish') conoha_fail('publication_state_changed');
     if ($post->post_status === 'draft') {
+        conoha_require_area_template($post);
         require_once ABSPATH . 'wp-admin/includes/post.php';
         if (wp_check_post_lock($post->ID)) conoha_fail('wordpress_editor_lock');
         $id = wp_update_post(['ID' => $post->ID, 'post_status' => 'publish'], true);
