@@ -32,6 +32,7 @@ OPS = {
     "pochipp_register": {"query", "slug", "title", "itemcode", "expected_title", "approved"},
     "pochipp_register_url": {"query", "slug", "title", "product_url", "model", "approved"},
     "set_area_category": {"package_sha", "slug", "post_id", "approved"},
+    "set_edited_area_category": {"package_sha", "slug", "post_id", "approved", "job", "editorial_sha"},
 }
 COMMON = {"id", "site", "attempt", "operation"}
 SUCCESS = {"完了", "検証待ち"}
@@ -57,7 +58,7 @@ def validate(item):
             raise ValueError("pochipp_product_url")
         if "itemcode" in item and not matches(item["itemcode"], r"[A-Za-z0-9_-]+:[A-Za-z0-9_.-]+", 160):
             raise ValueError("pochipp_itemcode")
-    if op in {"set_area_category", "publish_edited_draft", "audit_draft"} and item["site"] != "trunkroom":
+    if op in {"set_area_category", "set_edited_area_category", "publish_edited_draft", "audit_draft"} and item["site"] != "trunkroom":
         raise ValueError("dispatch_category_site")
     if type(item["attempt"]) is not int or not 1 <= item["attempt"] <= 20:
         raise ValueError("dispatch_attempt")
@@ -66,7 +67,7 @@ def validate(item):
             raise ValueError("dispatch_" + name)
     if "package_sha" in item and not matches(item["package_sha"], SHA):
         raise ValueError("dispatch_package_sha")
-    if op == "publish_edited_draft" and (not item["job"].startswith("edit-")
+    if op in {"publish_edited_draft", "set_edited_area_category"} and (not item["job"].startswith("edit-")
             or not matches(item["editorial_sha"], SHA)):
         raise ValueError("dispatch_editorial_approval")
     if "approved" in item and item["approved"] is not True:
@@ -122,12 +123,15 @@ def refresh_verified_editorial_receipt(site, item, receipt, receipt_file):
     journal = json.loads(journal_file.read_bytes())
     job = journal.get("job", {})
     after = journal.get("after", {})
+    category = item.get("operation") == "set_edited_area_category"
+    expected_action = "rewrite" if category else "edit_draft"
+    expected_status = "publish" if category else "draft"
     if (journal.get("status") != "verified" or journal.get("id") != item["post_id"]
             or journal.get("job_sha") != item["editorial_sha"] or job.get("id") != item["job"]
-            or job.get("action") != "edit_draft" or job.get("approved") is not True
+            or job.get("action") != expected_action or job.get("approved") is not True
             or job.get("post_id") != item["post_id"] or job.get("slug") != item["slug"]
             or job.get("post_type", "post") != "post" or after.get("post_name") != item["slug"]
-            or after.get("post_status") != "draft" or type(after.get("featured")) is not int
+            or after.get("post_status") != expected_status or type(after.get("featured")) is not int
             or after["featured"] < 1 or not isinstance(after.get("post_content"), str)
             or "asset://" in after["post_content"]
             or not isinstance(after.get("post_title"), str)):
@@ -137,6 +141,7 @@ def refresh_verified_editorial_receipt(site, item, receipt, receipt_file):
         "reviewed": {key: after[key] for key in ("post_title", "post_name", "post_content", "featured")},
     })
     if (result.get("id") != item["post_id"] or result.get("status") not in {"draft", "publish"}
+            or (category and result.get("status") != "publish")
             or not matches(result.get("snapshot"), SHA)):
         raise ValueError("reviewed_snapshot_unverified")
     # Retain the original package receipt until the reviewed post is checked live.
@@ -156,7 +161,7 @@ def package_operation(site, item):
                 "audit": json.dumps(proof, ensure_ascii=False, separators=(",", ":"))}
     sha = item["package_sha"]
     receipt_file = site.state / f"{sha}.json"
-    if item["operation"] not in {"publish_draft", "publish_edited_draft", "set_area_category"}:
+    if item["operation"] not in {"publish_draft", "publish_edited_draft", "set_area_category", "set_edited_area_category"}:
         inbox, files = read_package(site, item)
         _, errors = site.ingest_github(1, item["package"], inbox=inbox, packages={item["package"]: files})
         if errors:
@@ -164,9 +169,12 @@ def package_operation(site, item):
     if not receipt_file.is_file():
         raise ValueError("package_receipt_missing")
     receipt = json.loads(receipt_file.read_bytes())
-    if item["operation"] == "set_area_category":
+    if item["operation"] in {"set_area_category", "set_edited_area_category"}:
         if site.name != "trunkroom" or receipt["id"] != item["post_id"] or item.get("approved") is not True or receipt["status"] != "publish":
             raise ValueError("dispatch_category_target")
+        if item["operation"] == "set_edited_area_category":
+            refresh_verified_editorial_receipt(site, item, receipt, receipt_file)
+            receipt = json.loads(receipt_file.read_bytes())
         result = site.wordpress("set_area_category", {**receipt, "sha": sha, "domain": site.domain,
                                                       "expected_slug": item["slug"]})
         if result.get("id") != item["post_id"] or result.get("status") != "publish" or result.get("category") != "area":

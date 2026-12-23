@@ -91,3 +91,27 @@ class TestDispatch(TestCase):
                 result = package_operation(site, job)
             self.assertEqual(result["category"], "area")
             site.wordpress.assert_called_once_with("set_area_category", {**receipt, "sha": sha, "domain": site.domain, "expected_slug": "article"})
+
+
+    def test_edited_area_category_requires_verified_published_journal(self):
+        with TemporaryDirectory() as folder:
+            state=Path(folder)
+            (state/'editorial').mkdir()
+            sha='a'*64
+            receipt={'id':83,'status':'publish','snapshot':'old','url':'https://trunkroom-navi.click/article/'}
+            (state/(sha+'.json')).write_text(json.dumps(receipt))
+            job={'id':'now-category-edit','site':'trunkroom','operation':'set_edited_area_category','attempt':1,
+                 'package_sha':sha,'post_id':83,'slug':'article','approved':True,'job':'edit-article','editorial_sha':'b'*64}
+            journal={'status':'verified','id':83,'job_sha':'b'*64,'job':{'id':'edit-article','post_id':83,'slug':'article','approved':True,'action':'rewrite'},
+                     'after':{'post_name':'article','post_title':'Article','post_status':'publish','featured':4,'post_content':'body'}}
+            jp=state/'editorial/edit-article.json'
+            jp.write_text(json.dumps(journal))
+            site=SimpleNamespace(name='trunkroom',domain='trunkroom-navi.click',state=state,require_sheet=Mock(),wordpress=Mock(side_effect=[
+                {'id':83,'status':'publish','snapshot':'c'*64},{'id':83,'status':'publish','category':'area','url':receipt['url']}]))
+            validate(job)
+            with self.assertRaises(ValueError): validate({**job,'site':'minna'})
+            with self.assertRaises(ValueError): validate({**job,'approved':False})
+            with patch('dispatch.verify_public'): self.assertEqual(package_operation(site,job)['category'],'area')
+            self.assertEqual(site.wordpress.call_args_list[1][0][1]['snapshot'],'c'*64)
+            jp.write_text(json.dumps({**journal,'status':'pending'}))
+            with self.assertRaisesRegex(ValueError,'journal_mismatch'): package_operation(site,job)
