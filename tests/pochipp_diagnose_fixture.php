@@ -25,7 +25,7 @@ namespace {
     }
     function get_option($k){return 'https://mynewgear.cyou';}
     function home_url(){return 'https://mynewgear.cyou';}
-    function wp_parse_url($url){return parse_url($url);}
+    function wp_parse_url($url,$field=-1){return parse_url($url,$field);}
     function current_user_can(...$x){return true;}
     function post_type_exists($x){return $x==='pochipps';}
     function shortcode_exists($x){return $x==='pochipp';}
