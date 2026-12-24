@@ -49,6 +49,68 @@ function minna_news_piece($html, $attrs, $archive_url) {
     return $before . $dynamic . substr($legacy, 0, $close) . '</details>' . substr($legacy, $close);
 }
 // END MINNA NEWS TOP HELPER
+
+// Narrow, approved migration of the legacy Minna "new machines" panel.
+// No general #id adoption, no rendered HTML used as raw, no full-page replacement.
+function minna_new_panel_pattern() {
+    return '~<section\s+class="mh-panel mh-catalog"\s+id="mh-new"\s*>(?:(?!</?section\b).)*?</section>~s';
+}
+function minna_new_panel_get($html) {
+    mng_require(preg_match_all('~\bid\s*=\s*["\']mh-new["\']~i', $html) === 1
+        && preg_match_all(minna_new_panel_pattern(), $html, $found) === 1, 'minna_new_panel_missing_or_ambiguous');
+    mng_require(!preg_match('~<!--\s*/?wp:~i', $found[0][0]), 'minna_new_panel_block_boundary');
+    return $found[0][0];
+}
+function minna_new_panel_cards() {
+    return [
+        '/majo-to-yajuu/' => '<article class="mh-card" data-search="スマスロ 魔女と野獣 まじょとやじゅう"><a class="mh-card-main" href="/majo-to-yajuu/"><span class="mh-cover" aria-hidden="true">魔女と野獣</span><strong>魔女と野獣</strong></a><small>2026年12月21日導入</small></article>',
+        '/blue-reflection/' => '<article class="mh-card" data-search="Lブルーリフレクション帝 ブルーリフレクション ブルリフ"><a class="mh-card-main" href="/blue-reflection/"><span class="mh-cover" aria-hidden="true">ブルーリフレクション帝</span><strong>ブルーリフレクション帝</strong></a><small>2026年12月21日導入</small></article>'
+    ];
+}
+function minna_new_panel_legacy_paths() {
+    return ['/slot-machines/bancho-banzuke/','/slot-machines/twinangel2/','/slot-machines/assault-lily/',
+        '/slot-machines/zegapain-etr/','/slot-machines/basilisk-4/'];
+}
+function minna_new_panel_plan($html) {
+    $panel = minna_new_panel_get($html);
+    mng_require(substr_count($panel, '<article class="mh-card"') === 5
+        && substr_count($panel, '<div class="mh-grid">') === 1, 'minna_new_panel_card_structure');
+    foreach (minna_new_panel_legacy_paths() as $path) {
+        mng_require(substr_count($panel, 'href="' . $path . '"') === 1, 'minna_new_panel_expected_card_missing');
+    }
+    foreach (minna_new_panel_cards() as $path => $card) {
+        mng_require(!str_contains($panel, 'href="' . $path . '"'), 'minna_new_panel_target_already_present');
+    }
+    $patch = str_replace('<small>導入予定 12月7日</small>', '<small>2026年12月7日導入</small>', $panel, $early);
+    $patch = str_replace('<small>導入予定 12月21日</small>', '<small>2026年12月21日導入</small>', $patch, $late);
+    mng_require($early === 4 && $late === 1, 'minna_new_panel_date_conflict');
+    $patch = preg_replace_callback('~</div>\s*</section>$~s', static fn($m) =>
+        implode('', minna_new_panel_cards()) . $m[0], $patch, 1, $count);
+    mng_require($count === 1 && minna_new_panel_verified($patch), 'minna_new_panel_patch_conflict');
+    // Only the exact approved interim rule may be removed. Keep other Muse styles and panels.
+    $rule = '#mh-new .mh-card small{display:none!important}';
+    mng_require(substr_count($html, $rule) <= 1, 'minna_new_panel_hide_rule_conflict');
+    $clean = str_replace($rule, '', $html);
+    $clean = str_replace('/* interim 2026-12-24: mh-new formal update pending (issue #12); hide stale date labels only, keep cards/nav/search */', '', $clean);
+    return [$clean, $patch];
+}
+function minna_new_panel_verified($html) {
+    try {
+        $panel = minna_new_panel_get($html);
+    } catch (Throwable $error) {
+        return false;
+    }
+    if (substr_count($panel, '<article class="mh-card"') !== 7
+        || substr_count($panel, '<small>2026年12月7日導入</small>') !== 4
+        || substr_count($panel, '<small>2026年12月21日導入</small>') !== 3
+        || str_contains($panel, '導入予定')
+        || str_contains($html, '#mh-new .mh-card small{display:none!important}')) return false;
+    foreach (array_merge(minna_new_panel_legacy_paths(), array_keys(minna_new_panel_cards())) as $path) {
+        if (substr_count($panel, 'href="' . $path . '"') !== 1) return false;
+    }
+    return true;
+}
+
 const MNG_DOMAINS = ['mynewgear' => 'mynewgear.cyou', 'trunkroom' => 'trunkroom-navi.click', 'minna' => 'kajiplus.info'];
 
 function mng_domain() {
@@ -326,6 +388,20 @@ function mng_plan($request, $before, $apply) {
         && ($job['approved'] ?? false) === true
         && trim($patch ?? '') === '<section id="industry-news">MINNA_DYNAMIC_NEWS</section>';
     $news_links = [];
+    $minna_new = mng_domain() === 'kajiplus.info' && ($job['action'] ?? '') === 'rewrite_top'
+        && ($job['post_id'] ?? 0) === 12 && ($job['slug'] ?? '') === 'minna-home' && $section === 'mh-new'
+        && ($job['approved'] ?? false) === true
+        && trim($patch ?? '') === '<section id="mh-new">MINNA_NEW_CARDS_20261224</section>';
+    if ($minna_new) {
+        // Verify exact live targets before making a change. Do not change post type or URLs here.
+        foreach ([499 => 'majo-to-yajuu', 477 => 'blue-reflection'] as $id => $slug) {
+            $post = get_post($id);
+            mng_require($post && $post->post_type === 'post' && $post->post_status === 'publish'
+                && $post->post_name === $slug && get_permalink($post) === home_url('/' . $slug . '/'),
+                'minna_new_panel_target_changed');
+        }
+        [$old, $patch] = minna_new_panel_plan($old);
+    }
     // Site-specific, owner-approved repair: only the actual front page and designated marker.
     if (mng_domain() === 'kajiplus.info' && $job['action'] === 'rewrite_top'
         && ($job['post_id'] ?? 0) === 12 && $section === 'mh-top-repair'
@@ -387,7 +463,8 @@ function mng_plan($request, $before, $apply) {
             'section_marker_conflict');
         if (!$found && in_array($section, mng_refs($old)['ids'], true)) {
             // Adopt an existing authored section only when the top-level wrapper is unambiguous.
-            $section_pattern = '~<section\s+id="' . preg_quote($section, '~') . '"\s*>(?:(?!<section\b).)*?</section>~s';
+            $section_pattern = $minna_new ? minna_new_panel_pattern() :
+                '~<section\s+id="' . preg_quote($section, '~') . '"\s*>(?:(?!<section\b).)*?</section>~s';
             mng_require(preg_match_all($section_pattern, $old) === 1, 'existing_section_conflict');
         }
     }
@@ -476,7 +553,7 @@ function mng_plan($request, $before, $apply) {
         'rendered_images' => array_values(array_unique(array_merge($product_images,
             array_filter(array_diff($new_refs['images'], $old_refs['images']), 'mng_https')))),
         'added_links' => $links, 'affiliate_urls' => $tracking, 'affiliate_unconfirmed' => $unconfirmed,
-        'product_ids' => $product_ids, 'news_links' => $news_links,
+        'product_ids' => $product_ids, 'news_links' => $news_links, 'minna_new_panel' => $minna_new,
     ]];
 }
 
@@ -544,7 +621,8 @@ function mng_public($id, $after, $proof) {
                         && !array_diff($proof['news_links'], mng_refs($panels[0][0])['links']);
                 }
             }
-            if ($news_ok && in_array($proof['marker'], $refs['ids'], true)
+            if ($news_ok && (empty($proof['minna_new_panel']) || minna_new_panel_verified($rendered))
+                && in_array($proof['marker'], $refs['ids'], true)
                 && !array_diff($proof['added_links'], $refs['links'])
                 && !array_diff($proof['affiliate_urls'], $refs['links'])
                 && !array_diff($proof['rendered_images'], $refs['images'])) break;
