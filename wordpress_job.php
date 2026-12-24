@@ -15,6 +15,76 @@ if (!current_user_can('edit_posts') || !current_user_can('upload_files') || !cur
     conoha_fail('wordpress_user_capability');
 }
 
+// Read-only, fixed single-SKU diagnosis. No calls to wp_insert_post/wp_update_post.
+if ($mode === 'pochipp_diagnose') {
+    if ($input['domain'] !== 'mynewgear.cyou' || wp_parse_url(home_url(), PHP_URL_HOST) !== 'mynewgear.cyou'
+        || !current_user_can('publish_posts') || !post_type_exists('pochipps') || !shortcode_exists('pochipp')
+        || !function_exists('POCHIPP\\get_searched_data_from_rakuten_api'))
+        conoha_fail('pochipp_probe_unavailable');
+    $query = 'BOSS GE-7';
+    $version = get_file_data(WP_PLUGIN_DIR . '/pochipp/pochipp.php', ['version'=>'Version'])['version'] ?? '';
+    if (!preg_match('/^[0-9]+(?:\.[0-9]+){1,3}$/D',$version)) $version = 'unknown';
+    $http = [];
+    $observer = static function($response,$context,$class,$args,$url) use (&$http) {
+        if ($context !== 'response' || count($http) >= 3) return;
+        $parts=wp_parse_url($url); $host=strtolower($parts['host']??'');
+        if (!in_array($host,['openapi.rakuten.co.jp','app.rakuten.co.jp'],true)) return;
+        $path=$parts['path']??'';
+        if (!preg_match('~/(?:IchibaItem/Search|IchibaItemSearch)(?:/([0-9]{8}))?/?$~D',$path,$m)) return;
+        parse_str($parts['query']??'', $params);
+        if (is_array($args['body']??null)) $params += $args['body'];
+        $headers=array_change_key_case(is_array($args['headers']??null)?$args['headers']:[],CASE_LOWER);
+        $code = is_wp_error($response) ? 0 : (int)wp_remote_retrieve_response_code($response);
+        $body = is_wp_error($response) ? [] : json_decode(wp_remote_retrieve_body($response),true);
+        $upstream = is_array($body)?($body['error']??$body['code']??null):null;
+        $allowed=['wrong_parameter','not_found','too_many_requests','unauthorized','forbidden',
+          'system_error','service_unavailable','invalid_application_id','invalid_access_key'];
+        $http[]=['host'=>$host,'api_version'=>$m[1]??'unknown',
+          'application_id_sent'=>!empty($params['applicationId'])||!empty($headers['applicationid']),
+          'access_key_sent'=>!empty($params['accessKey'])||!empty($headers['accesskey']),
+          'http_code'=>$code,'transport_failure'=>is_wp_error($response),
+          'error_class'=>in_array($upstream,$allowed,true)?$upstream:($upstream===null?'none':'other')];
+    };
+    add_action('http_api_debug',$observer,10,5);
+    try {
+        $results=\POCHIPP\get_searched_data_from_rakuten_api($query);
+        $native=['outcome'=>!is_array($results)||isset($results['error'])||count($results)>100?
+          'failed':(count($results)>0?'returned_candidates':'empty')];
+    } catch (\Throwable $e) {
+        $native=['outcome'=>'exception'];
+    } finally { remove_action('http_api_debug',$observer,10); }
+    $native['http_observed']=count($http)>0;
+    $native['requests']=$http;
+    // Same merchant URL and exact model as the failed #6 job. No affiliate redirect requested.
+    $url='https://item.rakuten.co.jp/ikeshibu/141955/';
+    $res=wp_safe_remote_get($url,['timeout'=>20,'redirection'=>0,'limit_response_size'=>2000000]);
+    $merchant=['http_code'=>is_wp_error($res)?0:(int)wp_remote_retrieve_response_code($res)];
+    if ($merchant['http_code']===200) {
+        $tags=new WP_HTML_Tag_Processor(wp_remote_retrieve_body($res)); $meta=[];
+        while($tags->next_tag('META')) {
+            $p=$tags->get_attribute('property'); $v=$tags->get_attribute('content');
+            if(is_string($p)&&is_string($v)&&in_array($p,['og:title','og:image','og:url'],true)&&!isset($meta[$p])) $meta[$p]=$v;
+        }
+        $label=$meta['og:title']??''; $image=$meta['og:image']??'';
+        $u=wp_parse_url($image); $host=strtolower($u['host']??''); $path=$u['path']??null;
+        $merchant += [
+          'title_valid'=>trim($label)!==''&&mb_strlen($label)<=300&&!preg_match('~[\x00-\x1f<>]|://~u',$label),
+          'exact_model'=>boolval(preg_match('~(?<![A-Za-z0-9])GE\-7(?![A-Za-z0-9])~i',$label)),
+          'condition_allowed'=>!preg_match('/中古|used|ジャンク/iu',$label),
+          'image_origin_allowed'=>($u['scheme']??'')==='https'&&empty($u['user'])&&empty($u['pass'])&&empty($u['port'])
+              &&($host==='image.rakuten.co.jp'||str_ends_with($host,'.rakuten.co.jp')||str_ends_with($host,'.rakuten.ne.jp')),
+          'seller_path_match'=>is_string($path)&&str_contains($path,'/ikeshibu/'),
+          'canonical_present'=>isset($meta['og:url']),
+          'canonical_match_or_absent'=>!isset($meta['og:url'])||rtrim(strtok($meta['og:url'],'?'),'/')===rtrim($url,'/'),
+          'source_metadata_only'=>true
+        ];
+    }
+    conoha_reply(['id'=>0,'status'=>'verified','image_count'=>0,
+        'probe'=>['kind'=>'diagnostic_not_registration','release_marker'=>'pochipp_ge7_diagnostic_v1_20261225','query'=>$query,'plugin_version'=>$version,'native'=>$native,'merchant'=>$merchant]]);
+    return;
+}
+
+
  // Read-only Pochipp diagnostics; deliberately never return metadata values, API credentials or URLs.
  if ($mode === 'pochipp_probe') {
     if ($input['domain'] !== 'mynewgear.cyou' || wp_parse_url(home_url(), PHP_URL_HOST) !== 'mynewgear.cyou'
