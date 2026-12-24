@@ -381,7 +381,14 @@ if ($mode === 'reviewed_snapshot') {
     $reviewed = $input['reviewed'] ?? [];
     if (!$post || $post->post_type !== 'post' || !in_array($post->post_status, ['draft','publish'], true)
         || !current_user_can('edit_post', $post->ID)
-        || !conoha_area_post($post->post_title)
+        // Issue #11: owner-approved non-station comparison, pinned to the original package and post.
+        // The exact editorial journal, cover, permissions and final snapshot checks below remain mandatory.
+        || !(conoha_area_post($post->post_title) || (
+            (int) $post->ID === 2841
+            && $post->post_name === 'campaign-comparison'
+            && ($input['expected_slug'] ?? null) === 'campaign-comparison'
+            && ($input['sha'] ?? null) === '5e100a09b6df2596c19f0fc14bc56a464a0a62d2d0a903c68457fb0cda61d34d'
+        ))
         || get_post_meta($post->ID, '_conoha_package_sha', true) !== $input['sha']
         || $post->post_name !== $input['expected_slug']
         || $post->post_name !== ($reviewed['post_name'] ?? null)
