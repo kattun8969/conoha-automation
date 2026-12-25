@@ -15,6 +15,68 @@ if (!current_user_can('edit_posts') || !current_user_can('upload_files') || !cur
     conoha_fail('wordpress_user_capability');
 }
 
+// Read-only Yahoo native search; fixed GE-7 probe. No post writes or credential output.
+if ($mode === 'pochipp_yahoo_ge7_probe') {
+    if ($input['domain'] !== 'mynewgear.cyou' || wp_parse_url(home_url(), PHP_URL_HOST) !== 'mynewgear.cyou'
+        || !current_user_can('publish_posts') || !post_type_exists('pochipps') || !shortcode_exists('pochipp')
+        || !function_exists('POCHIPP\\get_searched_data_from_yahoo_api'))
+        conoha_fail('pochipp_yahoo_probe_unavailable');
+    $query='BOSS GE-7';
+    $http=[];
+    $observer=static function($response,$context,$class,$args,$url) use (&$http) {
+        if ($context !== 'response' || count($http)>=3) return;
+        $parts=wp_parse_url($url);
+        if (($parts['host']??'')!=='shopping.yahooapis.jp'
+            || ($parts['path']??'')!=='/ShoppingWebService/V3/itemSearch') return;
+        parse_str($parts['query']??'', $params);
+        $http[]=['appid_sent'=>!empty($params['appid']),
+          'http_code'=>is_wp_error($response)?0:(int)wp_remote_retrieve_response_code($response),
+          'transport_failure'=>is_wp_error($response)];
+    };
+    add_action('http_api_debug',$observer,10,5);
+    $candidates=[]; $outcome='exception'; $raw_count=0;
+    try {
+        $results=\POCHIPP\get_searched_data_from_yahoo_api($query);
+        if (is_array($results) && !isset($results['error']) && count($results)<=100) {
+            $raw_count=count($results);
+            $outcome=$raw_count?'returned_candidates':'empty';
+            foreach ($results as $r) {
+                if (!is_array($r) || ($r['searched_at']??'')!=='yahoo') continue;
+                $title=$r['title']??''; $code=$r['yahoo_itemcode']??'';
+                if (!is_string($title) || mb_strlen($title)>300 || preg_match('~[\\x00-\\x1f<>]|://~u',$title)
+                    || !preg_match('/(?<![A-Za-z0-9])GE[- ]?7(?![A-Za-z0-9])/i',$title)
+                    || preg_match('/中古|used|ジャンク|ケース|アダプターのみ/iu',$title)
+                    || !is_string($code) || !preg_match('/^[A-Za-z0-9_.:-]{1,160}$/D',$code)) continue;
+                $u=wp_parse_url($r['yahoo_detail_url']??'');
+                $i=wp_parse_url($r['image_url']??'');
+                $ih=strtolower($i['host']??'');
+                if (($u['scheme']??'')!=='https' || ($u['host']??'')!=='store.shopping.yahoo.co.jp'
+                    || !empty($u['user']) || !empty($u['pass']) || !empty($u['port'])) continue;
+                $image=($i['scheme']??'')==='https' && empty($i['user']) && empty($i['pass']) && empty($i['port'])
+                    && ($ih==='item-shopping.c.yimg.jp'||str_ends_with($ih,'.yimg.jp')||str_ends_with($ih,'.yahoo.co.jp'));
+                $candidates[]=['title'=>$title,'yahoo_itemcode'=>$code,'image'=>$image];
+            }
+        } else { $outcome='failed'; }
+    } catch (\Throwable $e) { $outcome='exception'; }
+    finally { remove_action('http_api_debug',$observer,10); }
+    $ids=get_posts(['post_type'=>'pochipps','post_status'=>array_values(get_post_stati()),
+        'fields'=>'ids','numberposts'=>501,'suppress_filters'=>true]);
+    if (count($ids)>500) conoha_fail('pochipp_duplicate_scan_limit');
+    $existing=[];
+    foreach ($ids as $id) {
+        $post=get_post($id);
+        if (!$post) continue;
+        $norm=preg_replace('/[^a-z0-9]/','',strtolower($post->post_title));
+        if ($post->post_name==='boss-ge-7'||$post->post_name==='boss-ge-7__trashed'||str_contains($norm,'bossge7'))
+            $existing[]=['id'=>(int)$id,'status'=>$post->post_status];
+    }
+    conoha_reply(['id'=>0,'status'=>'verified','image_count'=>0,'probe'=>[
+      'kind'=>'yahoo_native_search_not_registration','marker'=>'pochipp_yahoo_ge7_v1',
+      'outcome'=>$outcome,'query'=>$query,'http_observed'=>count($http)>0,'requests'=>$http,
+      'raw_count'=>$raw_count,'candidates'=>$candidates,'existing'=>$existing]]);
+    return;
+}
+
 // Read-only, fixed single-SKU diagnosis. No calls to wp_insert_post/wp_update_post.
 if ($mode === 'pochipp_diagnose') {
     if ($input['domain'] !== 'mynewgear.cyou' || wp_parse_url(home_url(), PHP_URL_HOST) !== 'mynewgear.cyou'
