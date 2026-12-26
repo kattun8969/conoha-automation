@@ -32,6 +32,7 @@ OPS = {
     "pochipp_yahoo_ge7_probe": set(),
     "pochipp_search": {"query"},
     "pochipp_register": {"query", "slug", "title", "itemcode", "expected_title", "approved"},
+    "pochipp_yahoo_register": {"query", "slug", "title", "yahoo_itemcode", "expected_title", "approved"},
     "pochipp_register_url": {"query", "slug", "title", "product_url", "model", "approved"},
     "set_area_category": {"package_sha", "slug", "post_id", "approved"},
     "set_edited_area_category": {"package_sha", "slug", "post_id", "approved", "job", "editorial_sha"},
@@ -60,6 +61,8 @@ def validate(item):
             raise ValueError("pochipp_product_url")
         if "itemcode" in item and not matches(item["itemcode"], r"[A-Za-z0-9_-]+:[A-Za-z0-9_.-]+", 160):
             raise ValueError("pochipp_itemcode")
+        if "yahoo_itemcode" in item and not matches(item["yahoo_itemcode"], r"[A-Za-z0-9_.:-]{1,160}", 160):
+            raise ValueError("pochipp_yahoo_itemcode")
     if op in {"set_area_category", "set_edited_area_category", "publish_edited_draft", "audit_draft"} and item["site"] != "trunkroom":
         raise ValueError("dispatch_category_site")
     if type(item["attempt"]) is not int or not 1 <= item["attempt"] <= 20:
@@ -269,9 +272,9 @@ def run_item(site, base, item, github, ref):
                     lock(site.state / "run.lock", common)
                     if item["operation"].startswith("pochipp_"):
                         payload = {"domain": site.domain, **{k:v for k,v in item.items()
-                                   if k in {"query", "slug", "title", "itemcode", "expected_title", "approved", "product_url", "model"}}}
+                                   if k in {"query", "slug", "title", "itemcode", "yahoo_itemcode", "expected_title", "approved", "product_url", "model"}}}
                         result = site.wordpress(item["operation"], payload)
-                        if item["operation"] in {"pochipp_register", "pochipp_register_url"}:
+                        if item["operation"] in {"pochipp_register", "pochipp_register_url", "pochipp_yahoo_register"}:
                             if result.get("status") != "publish" or type(result.get("id")) is not int:
                                 raise ValueError("pochipp_registration_unverified")
                         elif result.get("status") != "verified":
@@ -335,7 +338,7 @@ def main():
                     raise ValueError("pochipp_queue_schema")
                 for item in probes:
                     if (not isinstance(item, dict) or not matches(item.get("id"), r"now-" + SLUG)
-                            or item.get("id") in seen or item.get("operation") not in {"pochipp_probe","pochipp_search","pochipp_diagnose","pochipp_yahoo_ge7_probe","pochipp_register","pochipp_register_url"}):
+                            or item.get("id") in seen or item.get("operation") not in {"pochipp_probe","pochipp_search","pochipp_diagnose","pochipp_yahoo_ge7_probe","pochipp_yahoo_register","pochipp_register","pochipp_register_url"}):
                         raise ValueError("pochipp_queue_identity")
                     validate(item)
                     seen.add(item["id"])
