@@ -30,6 +30,7 @@ OPS = {
     "pochipp_probe": set(),
     "pochipp_diagnose": set(),
     "pochipp_yahoo_ge7_probe": set(),
+    "pochipp_yahoo_search": {"query"},
     "pochipp_search": {"query"},
     "pochipp_register": {"query", "slug", "title", "itemcode", "expected_title", "approved"},
     "pochipp_yahoo_register": {"query", "slug", "title", "yahoo_itemcode", "expected_title", "approved"},
@@ -282,7 +283,7 @@ def run_item(site, base, item, github, ref):
                         result["audit"] = json.dumps(result.get("probe", result.get("evidence", {})), ensure_ascii=False)
                     else:
                         result = package_operation(site, item)
-                verified = result["status"] == "publish" or item["operation"] in {"edit", "audit_draft", "pochipp_probe", "pochipp_search", "pochipp_diagnose", "pochipp_yahoo_ge7_probe"}
+                verified = result["status"] == "publish" or item["operation"] in {"edit", "audit_draft", "pochipp_probe", "pochipp_search", "pochipp_diagnose", "pochipp_yahoo_ge7_probe", "pochipp_yahoo_search"}
                 tracker.update(row, status="完了" if verified else "検証待ち",
                                wp_id=result["id"], wp_status=result["status"], result=result.get("audit", result.get("url", "")),
                                image_count=result.get("image_count", ""), error="")
@@ -338,7 +339,7 @@ def main():
                     raise ValueError("pochipp_queue_schema")
                 for item in probes:
                     if (not isinstance(item, dict) or not matches(item.get("id"), r"now-" + SLUG)
-                            or item.get("id") in seen or item.get("operation") not in {"pochipp_probe","pochipp_search","pochipp_diagnose","pochipp_yahoo_ge7_probe","pochipp_yahoo_register","pochipp_register","pochipp_register_url"}):
+                            or item.get("id") in seen or item.get("operation") not in {"pochipp_probe","pochipp_search","pochipp_diagnose","pochipp_yahoo_ge7_probe","pochipp_yahoo_search","pochipp_yahoo_register","pochipp_register","pochipp_register_url"}):
                         raise ValueError("pochipp_queue_identity")
                     validate(item)
                     seen.add(item["id"])
