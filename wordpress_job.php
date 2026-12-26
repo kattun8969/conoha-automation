@@ -243,6 +243,118 @@ function pochipp_verify_affiliate_provider($url) {
 
 
 
+// Register only a previously observed, exact Yahoo candidate. Reuse native settings and output.
+if ($mode === 'pochipp_yahoo_register') {
+    if ($input['domain'] !== 'mynewgear.cyou' || wp_parse_url(home_url(),PHP_URL_HOST)!=='mynewgear.cyou'
+        || !current_user_can('publish_posts') || !post_type_exists('pochipps') || !shortcode_exists('pochipp')
+        || !defined('POCHIPP::META_SLUG') || constant('POCHIPP::META_SLUG')!=='pochipp_data'
+        || !function_exists('POCHIPP\\get_searched_data_from_yahoo_api'))
+        conoha_fail('pochipp_yahoo_register_unavailable');
+    $query=$input['query']??''; $slug=$input['slug']??''; $title=$input['title']??'';
+    $code=$input['yahoo_itemcode']??''; $expected=$input['expected_title']??'';
+    $text_ok=static function($s,$n){return is_string($s)&&trim($s)!==''&&mb_strlen($s)<=$n
+        && !preg_match('~[\\x00-\\x1f<>]|://~u',$s);};
+    if (($input['approved']??false)!==true || !$text_ok($query,100) || !$text_ok($title,150)
+        || !$text_ok($expected,300) || !preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)*$/D',$slug)
+        || !preg_match('/^[A-Za-z0-9_.:-]{1,160}$/D',$code)) conoha_fail('pochipp_yahoo_registration_schema');
+    $norm=static function($s){return preg_replace('/[^a-z0-9]/','',strtolower($s));};
+    $needle=$norm($query);
+    if (strlen($needle)<6 || $norm($title)!==$needle || !str_contains($norm($expected),$needle)
+        || preg_match('/中古|used|ジャンク|修理部品|ノブ|ケースのみ|アダプターのみ/iu',$expected))
+        conoha_fail('pochipp_yahoo_product_identity');
+    $allowed_image=static function($url){
+        if (!is_string($url) || !pochipp_verify_https($url)) return false;
+        $host=strtolower(wp_parse_url($url,PHP_URL_HOST)??'');
+        return $host==='item-shopping.c.yimg.jp'||str_ends_with($host,'.yimg.jp')||str_ends_with($host,'.yahoo.co.jp');
+    };
+    $normalize_detail=static function($url){
+        if (!is_string($url)||!pochipp_verify_https($url)) return '';
+        $u=wp_parse_url($url);
+        if (($u['host']??'')!=='store.shopping.yahoo.co.jp'
+            || !preg_match('~^/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\.html$~D',$u['path']??'')) return '';
+        return 'https://store.shopping.yahoo.co.jp'.$u['path'];
+    };
+    $results=\POCHIPP\get_searched_data_from_yahoo_api($query);
+    if (!is_array($results)||isset($results['error'])||count($results)>100) conoha_fail('pochipp_yahoo_native_search_failed');
+    $matches=[];
+    foreach ($results as $r) {
+        if (!is_array($r)||($r['searched_at']??'')!=='yahoo'||($r['title']??'')!==$expected
+            || ($r['yahoo_itemcode']??'')!==$code||!$allowed_image($r['image_url']??'')) continue;
+        $url=$normalize_detail($r['yahoo_detail_url']??'');
+        if ($url==='') continue;
+        $r['yahoo_detail_url']=$url; $matches[]=$r;
+    }
+    if (count($matches)!==1) conoha_fail('pochipp_yahoo_candidate_changed');
+    $candidate=$matches[0]; $detail=$candidate['yahoo_detail_url'];
+    $type=get_post_type_object('pochipps');
+    if (!current_user_can($type->cap->publish_posts)||!current_user_can($type->cap->create_posts))
+        conoha_fail('pochipp_registration_permission');
+    $ids=get_posts(['post_type'=>'pochipps','post_status'=>array_values(get_post_stati()),'fields'=>'ids',
+      'numberposts'=>501,'suppress_filters'=>true]);
+    if (count($ids)>500) conoha_fail('pochipp_duplicate_scan_limit');
+    $owned=[];
+    foreach ($ids as $id) {
+        $post=get_post($id); if (!$post) conoha_fail('pochipp_duplicate_scan_post_missing');
+        $data=json_decode((string)get_post_meta($id,'pochipp_data',true),true);
+        $key=get_post_meta($id,'_mng_pochipp_key',true);
+        if ($key===$slug) {
+            if ($post->post_title!==$title||$post->post_name!==$slug
+                ||($data['yahoo_itemcode']??'')!==$code||$normalize_detail($data['yahoo_detail_url']??'')!==$detail
+                ||!in_array($post->post_status,['draft','publish'],true)) conoha_fail('pochipp_owned_conflict');
+            $owned[]=(int)$id; continue;
+        }
+        if ($post->post_name===$slug||$post->post_name===$slug.'__trashed'
+            || str_contains($norm($post->post_title),$needle)||($data['yahoo_itemcode']??'')===$code
+            ||$normalize_detail($data['yahoo_detail_url']??'')===$detail) conoha_fail('pochipp_duplicate_candidate');
+    }
+    if (count($owned)>1) conoha_fail('pochipp_duplicate_owned');
+    $id=$owned[0]??0;
+    if (!$id) {
+        $meta=array_intersect_key($candidate,array_flip(['keywords','searched_at','yahoo_itemcode','seller_id',
+          'yahoo_detail_url','image_url','info','price','price_at','is_paypay']));
+        $meta['keywords']=$query;
+        $encoded=wp_json_encode($meta,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+        if (!$encoded) conoha_fail('pochipp_meta_encode');
+        $id=wp_insert_post(wp_slash(['post_type'=>'pochipps','post_status'=>'draft','post_title'=>$title,
+            'post_name'=>$slug,'post_content'=>'<!-- wp:pochipp/setting /-->',
+            'meta_input'=>['pochipp_data'=>$encoded,'_mng_pochipp_key'=>$slug]]),true);
+        if (is_wp_error($id)||!$id) conoha_fail('pochipp_draft_create_failed');
+    }
+    if (!current_user_can('edit_post',$id)) conoha_fail('pochipp_edit_permission');
+    clean_post_cache($id); $post=get_post($id);
+    if (!$post||$post->post_name!==$slug||$post->post_title!==$title) conoha_fail('pochipp_draft_identity');
+    $refs=pochipp_verify_refs(do_shortcode('[pochipp id="'.(int)$id.'"]'));
+    $img=array_values(array_filter($refs['images'],$allowed_image));
+    $tracking=array_values(array_filter($refs['links'],static function($link)use($detail,$normalize_detail){
+        if (pochipp_verify_affiliate_provider($link)!=='moshimo') return false;
+        $u=wp_parse_url($link); parse_str($u['query']??'',$params);
+        return $normalize_detail($params['url']??'')===$detail;
+    }));
+    if (!$img||!$tracking) conoha_fail('pochipp_yahoo_card_unverified_draft_retained');
+    $image=wp_safe_remote_head($img[0],['timeout'=>10,'redirection'=>2]);
+    if (is_wp_error($image)||wp_remote_retrieve_response_code($image)!==200
+        || !str_starts_with((string)wp_remote_retrieve_header($image,'content-type'),'image/'))
+        conoha_fail('pochipp_image_unverified_draft_retained');
+    $was_draft=$post->post_status==='draft';
+    if ($was_draft) {
+        $published=wp_update_post(['ID'=>(int)$id,'post_status'=>'publish'],true);
+        if (is_wp_error($published)||!$published) conoha_fail('pochipp_publish_failed');
+    }
+    clean_post_cache($id); $post=get_post($id);
+    $endpoint='https://mynewgear.cyou/wp-json/wp/v2/pochipps/'.(int)$id;
+    $response=wp_safe_remote_get($endpoint,['timeout'=>15,'redirection'=>0]);
+    $rest=is_wp_error($response)?null:json_decode(wp_remote_retrieve_body($response),true);
+    if (!$post||$post->post_status!=='publish'||is_wp_error($response)||wp_remote_retrieve_response_code($response)!==200
+        ||($rest['id']??0)!==(int)$id||($rest['status']??'')!=='publish'||($rest['slug']??'')!==$slug) {
+        if ($was_draft) wp_update_post(['ID'=>(int)$id,'post_status'=>'draft']);
+        conoha_fail('pochipp_rest_unverified_draft_retained');
+    }
+    conoha_reply(['id'=>(int)$id,'status'=>'publish','image_count'=>count($img),'evidence'=>[
+        'id'=>(int)$id,'slug'=>$slug,'title'=>$title,'image'=>true,'affiliate_verified'=>true,
+        'provider'=>'yahoo_moshimo','rest'=>$endpoint]]);
+    return;
+}
+
  // Use Pochipp's own configured Rakuten search, never a guessed image, item code or tracking URL.
  if (in_array($mode,['pochipp_search','pochipp_register','pochipp_register_url'],true)) {
     $manual=$mode==='pochipp_register_url';
