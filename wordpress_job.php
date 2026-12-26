@@ -15,13 +15,17 @@ if (!current_user_can('edit_posts') || !current_user_can('upload_files') || !cur
     conoha_fail('wordpress_user_capability');
 }
 
-// Read-only Yahoo native search; fixed GE-7 probe. No post writes or credential output.
-if ($mode === 'pochipp_yahoo_ge7_probe') {
+// Read-only Yahoo native search; fixed probe or validated query. No post writes or credential output.
+if (in_array($mode,['pochipp_yahoo_ge7_probe','pochipp_yahoo_search'],true)) {
     if ($input['domain'] !== 'mynewgear.cyou' || wp_parse_url(home_url(), PHP_URL_HOST) !== 'mynewgear.cyou'
         || !current_user_can('publish_posts') || !post_type_exists('pochipps') || !shortcode_exists('pochipp')
         || !function_exists('POCHIPP\\get_searched_data_from_yahoo_api'))
         conoha_fail('pochipp_yahoo_probe_unavailable');
-    $query='BOSS GE-7';
+    $fixed=$mode==='pochipp_yahoo_ge7_probe';
+    $query=$fixed?'BOSS GE-7':($input['query']??'');
+    if (!is_string($query)||trim($query)===''||mb_strlen($query)>100
+        ||preg_match('~[\\x00-\\x1f<>]|://~u',$query)) conoha_fail('pochipp_query');
+    $needle=preg_replace('/[^a-z0-9]/','',strtolower($query));
     $http=[];
     $observer=static function($response,$context,$class,$args,$url) use (&$http) {
         if ($context !== 'response' || count($http)>=3) return;
@@ -44,8 +48,8 @@ if ($mode === 'pochipp_yahoo_ge7_probe') {
                 if (!is_array($r) || ($r['searched_at']??'')!=='yahoo') continue;
                 $title=$r['title']??''; $code=$r['yahoo_itemcode']??'';
                 if (!is_string($title) || mb_strlen($title)>300 || preg_match('~[\\x00-\\x1f<>]|://~u',$title)
-                    || !preg_match('/(?<![A-Za-z0-9])GE[- ]?7(?![A-Za-z0-9])/i',$title)
-                    || preg_match('/中古|used|ジャンク|ケース|アダプターのみ/iu',$title)
+                    || ($fixed && (!preg_match('/(?<![A-Za-z0-9])GE[- ]?7(?![A-Za-z0-9])/i',$title)
+                    || preg_match('/中古|used|ジャンク|ケース|アダプターのみ/iu',$title)))
                     || !is_string($code) || !preg_match('/^[A-Za-z0-9_.:-]{1,160}$/D',$code)) continue;
                 $u=wp_parse_url($r['yahoo_detail_url']??'');
                 $i=wp_parse_url($r['image_url']??'');
@@ -67,11 +71,12 @@ if ($mode === 'pochipp_yahoo_ge7_probe') {
         $post=get_post($id);
         if (!$post) continue;
         $norm=preg_replace('/[^a-z0-9]/','',strtolower($post->post_title));
-        if ($post->post_name==='boss-ge-7'||$post->post_name==='boss-ge-7__trashed'||str_contains($norm,'bossge7'))
+        if (($fixed && ($post->post_name==='boss-ge-7'||$post->post_name==='boss-ge-7__trashed'||str_contains($norm,'bossge7'))) ||
+            (!$fixed && strlen($needle)>=6 && str_contains($norm,$needle)))
             $existing[]=['id'=>(int)$id,'status'=>$post->post_status];
     }
     conoha_reply(['id'=>0,'status'=>'verified','image_count'=>0,'probe'=>[
-      'kind'=>'yahoo_native_search_not_registration','marker'=>'pochipp_yahoo_ge7_v1',
+      'kind'=>'yahoo_native_search_not_registration','marker'=>$fixed?'pochipp_yahoo_ge7_v1':'pochipp_yahoo_search_v1',
       'outcome'=>$outcome,'query'=>$query,'http_observed'=>count($http)>0,'requests'=>$http,
       'raw_count'=>$raw_count,'candidates'=>$candidates,'existing'=>$existing]]);
     return;
