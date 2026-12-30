@@ -12,7 +12,7 @@ from urllib.error import HTTPError
 from zipfile import ZipFile
 
 from auto_publish import eligible, verify_public
-from site_runtime import SITES, Site, atomic_json, digest
+from site_runtime import SITES, Site, atomic_json, digest, PublicationDeferred, defer_publication_429
 from work_tracking import WorkTracker, error_code, now_jst
 
 EDITORIAL = Path(__file__).resolve().parent / "mynewgear-editorial"
@@ -187,6 +187,7 @@ def package_operation(site, item):
             raise ValueError("category_unverified")
         verify_public(site.domain, result["url"], result["id"])
         return result
+    ledger_sync = "unknown"
     if item["operation"] in {"publish_draft", "publish_edited_draft"}:
         if receipt["id"] != item["post_id"]:
             raise ValueError("dispatch_post_id_mismatch")
@@ -202,12 +203,23 @@ def package_operation(site, item):
             else:
                 site.publish_final(sha, expected_slug=item["slug"])
             receipt = json.loads(receipt_file.read_bytes())
+            ledger_sync = "verified"
     if item["operation"] != "intake" or receipt["status"] == "publish":
         if receipt["status"] != "publish":
             raise ValueError("publication_unverified")
         verified = site.wordpress("verify_release", {**receipt, "sha": sha, "domain": site.domain,
                                                    "expected_slug": item["slug"]})
-        verify_public(site.domain, verified["url"], verified["id"])
+        targeted = (site.name == "trunkroom" and item["operation"] in {"publish_draft", "publish_edited_draft"}
+                    and item.get("approved") is True)
+        if targeted and (verified.get("id") != receipt["id"] or verified.get("status") != "publish"
+                         or verified.get("snapshot") != receipt["snapshot"]):
+            raise ValueError("invalid_publish_receipt")
+        try:
+            verify_public(site.domain, verified["url"], verified["id"])
+        except HTTPError as error:
+            if targeted:
+                defer_publication_429(error, verified["id"], "final_public", "public_html", False, ledger_sync)
+            raise
         receipt["url"] = verified["url"]
     return receipt
 
@@ -287,6 +299,11 @@ def run_item(site, base, item, github, ref):
                 tracker.update(row, status="完了" if verified else "検証待ち",
                                wp_id=result["id"], wp_status=result["status"], result=result.get("audit", result.get("url", "")),
                                image_count=result.get("image_count", ""), error="")
+            except PublicationDeferred as pending:
+                common.close()
+                lock(base / "locks/jobs.lock", common)
+                tracker.update(row, status="検証待ち", wp_id=pending.post_id, wp_status="publish",
+                               error="http_429", result=json.dumps(pending.detail, ensure_ascii=False))
             except (HTTPError, OSError, KeyError, TypeError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
                 common.close()
                 lock(base / "locks/jobs.lock", common)

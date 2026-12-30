@@ -22,6 +22,22 @@ from github_intake import GitHubInbox, PACKAGE_ID
 from auto_publish import eligible, verify_public
 from report_period import report_period
 
+class PublicationDeferred(RuntimeError):
+    """WordPress confirmed the approved publication, but a later 429 needs reconciliation."""
+    def __init__(self, post_id, stage, service, public_verified, ledger_sync):
+        super().__init__("http_429")
+        self.post_id = post_id
+        self.detail = {"stage": stage, "service": service, "http_status": 429,
+                       "wordpress_confirmed": True, "public_verified": public_verified,
+                       "ledger_sync": ledger_sync, "next": "reconcile_only_no_republish"}
+
+
+def defer_publication_429(error, post_id, stage, service, public_verified=False, ledger_sync="pending"):
+    if error.code == 429:
+        raise PublicationDeferred(post_id, stage, service, public_verified, ledger_sync) from error
+    raise error
+
+
 SITES = {
     "trunkroom": ("trunkroom-navi.click", "trunkroom-growth", "1eTPufzXXD1zWjr4DuKTjRmdYx9rzKiAg"),
     "mynewgear": ("mynewgear.cyou", "mynewgear", "1rQLOJwCscuVVQNzc6Ph7bqu2jQD4eCUN"),
@@ -426,17 +442,54 @@ class Site:
         payload = {**receipt, "sha": sha, "domain": self.domain}
         if expected_slug is not None:
             payload["expected_slug"] = expected_slug
-        result = self.wordpress("publish", payload)
+        # Only explicitly approved trunkroom jobs use the separate local write
+        # checkpoint. It is not a public/ledger completion receipt.
+        checkpoint_path = self.state / f"publish-confirmed-{sha}.json"
+        checkpoint_identity = {"sha": sha, "domain": self.domain, "id": receipt["id"],
+                               "snapshot": receipt["snapshot"], "slug": expected_slug}
+        if targeted and checkpoint_path.is_symlink():
+            raise ValueError("publication_checkpoint_symlink")
+        if targeted and checkpoint_path.exists():
+            checkpoint = json.loads(checkpoint_path.read_bytes())
+            if checkpoint != checkpoint_identity:
+                raise ValueError("publication_checkpoint_mismatch")
+            # A later, separately authorized reconciliation may verify this
+            # exact release. Never pass a confirmed checkpoint to the publish verb.
+            result = self.wordpress("verify_release", payload)
+        else:
+            result = self.wordpress("publish", payload)
         if (result.get("id") != receipt["id"] or result.get("status") != "publish"
                 or result.get("snapshot") != receipt["snapshot"]):
             raise ValueError("invalid_publish_receipt")
-        verify_public(self.domain, result["url"], result["id"])
-        atomic_json(receipt_path, result)
-        self.store_row(sha, ["publish", result["id"]])
-        self.store_row("published:" + sha, [json.dumps({
-            "id": result["id"], "url": result["url"], "sha": sha,
-            "verified_at": datetime.now(ZoneInfo("Asia/Tokyo")).isoformat(timespec="seconds")
-        }, separators=(",", ":"))])
+        if targeted:
+            atomic_json(checkpoint_path, checkpoint_identity)
+        try:
+            verify_public(self.domain, result["url"], result["id"])
+        except HTTPError as error:
+            if targeted:
+                defer_publication_429(error, result["id"], "first_public", "public_html")
+            raise
+        if not targeted:
+            atomic_json(receipt_path, result)
+        try:
+            self.store_row(sha, ["publish", result["id"]])
+        except HTTPError as error:
+            if targeted:
+                defer_publication_429(error, result["id"], "sheets_package", "google_sheets", True)
+            raise
+        try:
+            self.store_row("published:" + sha, [json.dumps({
+                "id": result["id"], "url": result["url"], "sha": sha,
+                "verified_at": datetime.now(ZoneInfo("Asia/Tokyo")).isoformat(timespec="seconds")
+            }, separators=(",", ":"))])
+        except HTTPError as error:
+            if targeted:
+                defer_publication_429(error, result["id"], "sheets_published", "google_sheets", True)
+            raise
+        # Preserve draft receipt until both public verification and ledger
+        # readbacks succeed. The checkpoint covers the intervening period.
+        if targeted:
+            atomic_json(receipt_path, result)
         return result["id"]
 
     def publish(self, sha):
